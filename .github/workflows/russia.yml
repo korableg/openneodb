@@ -20,7 +20,7 @@ jobs:
   publish:
     name: Build and publish database
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -38,10 +38,20 @@ jobs:
           set -euo pipefail
           release_date=$(date -u +%F)
           database_date=$(date -u -d "$release_date" +%d%m%y)
-          curl --fail --show-error --silent --location \
-            --connect-timeout 30 --max-time 300 \
-            https://speedcamonline.ru/cg77/Rus \
-            | neodb cityguide --date "$database_date" -o X-COP_9000c_Baza_GPS.db
+          sources="$RUNNER_TEMP/speedcamonline"
+          mkdir -p "$sources"
+          download() {
+            curl --fail --show-error --silent --location --retry 2 \
+              --connect-timeout 30 --max-time 900 \
+              --output "$sources/$1" "https://speedcamonline.ru/$2"
+          }
+          download cityguide.bkm cg77/Rus
+          download cityguide51.txt cityguide/Rus/
+          download igoext.txt igoext/Rus/
+          zip -j -q "$sources/speedcamonline.zip" \
+            "$sources/cityguide.bkm" "$sources/cityguide51.txt" "$sources/igoext.txt"
+          neodb speedcamonline -i "$sources/speedcamonline.zip" \
+            --date "$database_date" -o X-COP_9000c_Baza_GPS.db
           python - <<'PY'
           from pathlib import Path
           from openneodb import NeolineDBWriter

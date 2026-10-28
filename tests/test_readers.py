@@ -1,8 +1,38 @@
 import io
 import unittest
+import zipfile
 
 from openneodb.cityguide import CityGuideFormatError, CityGuideReader
+from openneodb.cityguide51 import CityGuide51FormatError, CityGuide51Reader
 from openneodb.igo import IGoExtReader, IGoFormatError, IGoReader
+from openneodb.speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
+
+IGOEXT_HEADER = "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\r\n"
+CITYGUIDE_HEADER = "2|Radars|1251\r\n"
+CITYGUIDE51_HEADER = "1|> Камеры Гибдд|1251|CityPlan01:24|65|1001\r\n"
+
+
+def speedcamonline_zip(
+    igoext: str = "",
+    cityguide: str = "",
+    cityguide51: str = "",
+    **extra: bytes,
+) -> io.BytesIO:
+    members = {
+        "igoext.txt": (IGOEXT_HEADER + igoext).encode("utf-8-sig"),
+        "cityguide.bkm": (CITYGUIDE_HEADER + cityguide).encode("cp1251"),
+        "cityguide51.txt": (CITYGUIDE51_HEADER + cityguide51).encode("cp1251"),
+    }
+    return zip_of({**members, **extra})
+
+
+def zip_of(members: dict[str, bytes]) -> io.BytesIO:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    buffer.seek(0)
+    return buffer
 
 
 class IGoReaderTest(unittest.TestCase):
@@ -414,6 +444,330 @@ class CityGuideReaderTest(unittest.TestCase):
         self.assertEqual(second.direction_type, 1)
         self.assertEqual(third.direction_type, 0)
         self.assertEqual(third.distance, 5)
+
+
+class CityGuide51ReaderTest(unittest.TestCase):
+    def test_maps_every_object_kind_to_all_direction_records(self) -> None:
+        expected = {
+            "ММ": (0x06, 0),
+            "СТЦ": (0x06, 0),
+            "ПТК": (0x06, 0),
+            "ДПСкам": (0x06, 0),
+            "ТРНГ": (0x06, 0),
+            "МЗ": (0x06, 0),
+            "МЛЖ": (0x0B, 0),
+            "СТР": (0x01, 0),
+            "ВБ": (0x0C, 0),
+            "СВТФ": (0x01, 0x02),
+            "ЖД": (0x01, 0x02),
+            "ДПС": (0x07, 0),
+            "ДПСмоб": (0x07, 0),
+            "СР.НАЧ": (0x4A, 0),
+            "СР.КОН": (0x4A, 0),
+        }
+        source = (
+            CITYGUIDE51_HEADER
+            + "".join(
+                f"{index}. {kind}|55.{index:02d}|37.{index:02d}\r\n"
+                for index, kind in enumerate(expected)
+            )
+        ).encode("cp1251")
+
+        result = CityGuide51Reader().read(io.BytesIO(source))
+
+        self.assertEqual(len(result.records), len(expected))
+        self.assertEqual(result.stats.warnings, 0)
+        for kind, record in zip(expected, result.records):
+            with self.subTest(kind=kind):
+                self.assertEqual((record.camera_type, record.flags), expected[kind])
+                self.assertEqual(
+                    (record.direction, record.direction_type, record.speed),
+                    (0, 0, 0),
+                )
+                self.assertEqual(record.distance, 0)
+
+    def test_reads_names_with_and_without_object_numbers(self) -> None:
+        source = (
+            CITYGUIDE51_HEADER
+            + "4. МЛЖ|51.6482993|39.0990694\r\n"
+            + "ВБ 77-СТ|55.8143768|37.3903770\r\n"
+            + "СР.НАЧ BY-05|53.6359530|27.4665096\r\n"
+        ).encode("cp1251")
+
+        result = CityGuide51Reader().read(io.BytesIO(source))
+
+        self.assertEqual(
+            [
+                (record.camera_type, record.latitude, record.longitude)
+                for record in result.records
+            ],
+            [(0x0B, 516482, 390990), (0x0C, 558143, 373903), (0x4A, 536359, 274665)],
+        )
+
+    def test_skips_blank_kind_and_falls_back_on_unknown_kind(self) -> None:
+        source = (
+            CITYGUIDE51_HEADER + "1. НОВЫЙ|55.1|37.1\r\n2.|55.2|37.2\r\n"
+        ).encode("cp1251")
+
+        result = CityGuide51Reader().read(io.BytesIO(source))
+
+        self.assertEqual([record.camera_type for record in result.records], [0x06])
+        self.assertEqual(result.stats.fallback, 1)
+        self.assertEqual(result.stats.skipped, 1)
+        self.assertEqual(
+            result.stats.warning_messages,
+            [
+                "line 2: unknown object kind 'НОВЫЙ', using 0x06",
+                "line 3: blank object kind, row skipped",
+            ],
+        )
+
+    def test_skips_malformed_rows_with_warnings(self) -> None:
+        source = (
+            CITYGUIDE51_HEADER
+            + "1. ММ|55.1\r\n"
+            + "2. ММ|95.1|37.1\r\n"
+            + "\r\n"
+            + "3. ММ|55.1|37.1\r\n"
+        ).encode("cp1251")
+
+        result = CityGuide51Reader().read(io.BytesIO(source))
+
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.stats.read, 3)
+        self.assertEqual(result.stats.skipped, 2)
+        self.assertEqual(
+            result.stats.warning_messages,
+            [
+                "line 2: malformed CityGuide 5.1 row, row skipped",
+                "line 3: latitude=95.1 is outside 0..90 (N/E only), row skipped",
+            ],
+        )
+
+    def test_rejects_invalid_input(self) -> None:
+        for source in (b"", b"2|Radars|1251\r\n", b"1|Radars|65001\r\n", b"\x98"):
+            with self.subTest(source=source):
+                with self.assertRaises(CityGuide51FormatError):
+                    CityGuide51Reader().read(io.BytesIO(source))
+
+
+class SpeedCamOnlineReaderTest(unittest.TestCase):
+    def test_joins_type_speed_direction_and_distance(self) -> None:
+        source = speedcamonline_zip(
+            igoext=(
+                "1,37.1,55.1,192,60,1,90\r\n"
+                "2,37.2,55.2,206,40,1,211\r\n"
+                "3,37.3,55.3,68,60,1,10\r\n"
+            ),
+            cityguide=(
+                "18059|RU-1|55.1|37.1|1709|60|1713|0|1705|270|1706|300|\r\n"
+                "18952|RU-3|55.3|37.3|1709|60|1713|0|1705|190|1706|150|\r\n"
+            ),
+            cityguide51=(
+                "1. МЛЖ|55.1|37.1\r\n"
+                "2. ДПС|55.2|37.2\r\n"
+                "ВБ 77-СТ|55.3|37.3\r\n"
+            ),
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        dummy, post, video_block = result.records
+        self.assertEqual(
+            (dummy.camera_type, dummy.flags, dummy.speed, dummy.direction),
+            (0x0B, 0, 60, 90),
+        )
+        self.assertEqual((dummy.latitude, dummy.longitude), (551000, 371000))
+        self.assertEqual((dummy.direction_type, dummy.distance), (1, 30))
+        self.assertEqual(
+            (post.camera_type, post.speed, post.direction, post.distance),
+            (0x07, 40, 211, 0),
+        )
+        self.assertEqual((video_block.camera_type, video_block.flags), (0x0C, 0))
+        self.assertEqual(video_block.distance, 15)
+        self.assertEqual(result.stats.read, 8)
+        self.assertEqual(result.stats.skipped, 0)
+        self.assertEqual(result.stats.fallback, 0)
+        self.assertEqual(
+            result.stats.warning_messages,
+            [
+                "1 cameras of igoext.txt not found in cityguide.bkm, "
+                "using the firmware default alert distance"
+            ],
+        )
+
+    def test_camera_missing_in_cityguide51_keeps_igoext_type(self) -> None:
+        source = speedcamonline_zip(
+            igoext="1,37.1,55.1,206,40,1,90\r\n2,37.2,55.2,68,60,1,90\r\n",
+            cityguide51="1.|55.1|37.1\r\n2. СТР|55.2|37.2\r\n",
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        post, strelka = result.records
+        self.assertEqual((post.camera_type, post.flags), (0x07, 0))
+        self.assertEqual((strelka.camera_type, strelka.flags), (0x01, 0))
+        self.assertEqual(result.stats.fallback, 1)
+        self.assertEqual(result.stats.skipped, 1)
+        self.assertIn(
+            "cityguide51.txt: line 2: blank object kind, row skipped",
+            result.stats.warning_messages,
+        )
+        self.assertIn(
+            "camera 55.1000/37.1000 not found in cityguide51.txt, "
+            "using type 0x07 from igoext.txt",
+            result.stats.warning_messages,
+        )
+
+    def test_unknown_cityguide51_kind_counts_as_fallback(self) -> None:
+        source = speedcamonline_zip(
+            igoext="1,37.1,55.1,206,40,1,90\r\n",
+            cityguide51="1. НОВЫЙ|55.1|37.1\r\n",
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        self.assertEqual([record.camera_type for record in result.records], [0x06])
+        self.assertEqual(result.stats.fallback, 1)
+        self.assertIn(
+            "cityguide51.txt: line 2: unknown object kind 'НОВЫЙ', using 0x06",
+            result.stats.warning_messages,
+        )
+
+    def test_cityguide_only_camera_needs_a_cityguide51_type(self) -> None:
+        source = speedcamonline_zip(
+            cityguide=(
+                "18059|RU-1|55.1|37.1|1709|60|1713|0|1705|270|1706|300|\r\n"
+                "18925|RU-2|55.2|37.2|1709|0|1713|0|1705|300|1706|65|\r\n"
+            ),
+            cityguide51="1. ДПС|55.1|37.1\r\n",
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        self.assertEqual(len(result.records), 1)
+        record = result.records[0]
+        self.assertEqual(
+            (record.camera_type, record.speed, record.direction, record.distance),
+            (0x07, 60, 90, 30),
+        )
+        self.assertEqual(result.stats.skipped, 1)
+        self.assertEqual(result.stats.fallback, 0)
+        self.assertIn(
+            "camera 55.1000/37.1000 not found in igoext.txt, "
+            "using speed and direction from cityguide.bkm",
+            result.stats.warning_messages,
+        )
+        self.assertIn(
+            "camera 55.2000/37.2000 found only in cityguide.bkm, skipped",
+            result.stats.warning_messages,
+        )
+
+    def test_cityguide51_only_camera_is_skipped(self) -> None:
+        source = speedcamonline_zip(cityguide51="1. ДПС|55.1|37.1\r\n")
+
+        result = SpeedCamOnlineReader().read(source)
+
+        self.assertEqual(result.records, ())
+        self.assertEqual(result.stats.skipped, 1)
+        self.assertEqual(
+            result.stats.warning_messages,
+            ["camera 55.1000/37.1000 found only in cityguide51.txt, skipped"],
+        )
+
+    def test_same_cell_cameras_pair_with_types_in_file_order(self) -> None:
+        source = speedcamonline_zip(
+            igoext=(
+                "1,37.10001,55.10001,192,60,1,90\r\n"
+                "2,37.10002,55.10002,68,60,1,270\r\n"
+            ),
+            cityguide51=(
+                "1. ММ|55.10001|37.10001\r\n"
+                "2. СВТФ|55.10002|37.10002\r\n"
+            ),
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        self.assertEqual(
+            [(record.camera_type, record.flags) for record in result.records],
+            [(0x06, 0), (0x01, 0x02)],
+        )
+
+    def test_distance_matches_the_same_direction(self) -> None:
+        source = speedcamonline_zip(
+            igoext="1,37.1,55.1,192,60,1,270\r\n2,37.1,55.1,192,60,1,90\r\n",
+            cityguide=(
+                "18059|RU-2|55.1|37.1|1709|60|1713|0|1705|270|1706|500|\r\n"
+                "18059|RU-1|55.1|37.1|1709|60|1713|0|1705|90|1706|200|\r\n"
+            ),
+            cityguide51="1. ММ|55.1|37.1\r\n2. ММ|55.1|37.1\r\n",
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        self.assertEqual(
+            [(record.direction, record.distance) for record in result.records],
+            [(270, 20), (90, 50)],
+        )
+
+    def test_member_names_ignore_case_directories_and_extra_files(self) -> None:
+        source = zip_of(
+            {
+                "export/IGoExt.TXT": (
+                    IGOEXT_HEADER + "1,37.1,55.1,192,60,1,90\r\n"
+                ).encode(),
+                "export/CityGuide.bkm": CITYGUIDE_HEADER.encode(),
+                "export/cityguide51": (
+                    CITYGUIDE51_HEADER + "1. ДПС|55.1|37.1\r\n"
+                ).encode("cp1251"),
+                "export/igo.txt": b"not used",
+                "__MACOSX/export/._igoext.TXT": b"resource fork",
+            }
+        )
+
+        result = SpeedCamOnlineReader().read(source)
+
+        self.assertEqual([record.camera_type for record in result.records], [0x07])
+
+    def test_rejects_missing_member(self) -> None:
+        members = {
+            "igoext.txt": IGOEXT_HEADER.encode(),
+            "cityguide.bkm": CITYGUIDE_HEADER.encode(),
+            "cityguide51.txt": CITYGUIDE51_HEADER.encode("cp1251"),
+        }
+        for missing in members:
+            with self.subTest(missing=missing):
+                source = zip_of(
+                    {name: data for name, data in members.items() if name != missing}
+                )
+
+                with self.assertRaisesRegex(
+                    SpeedCamOnlineFormatError, f"ZIP lacks {missing.split('.')[0]};"
+                ):
+                    SpeedCamOnlineReader().read(source)
+
+    def test_rejects_duplicate_member(self) -> None:
+        source = speedcamonline_zip(**{"backup/igoext.csv": IGOEXT_HEADER.encode()})
+
+        with self.assertRaisesRegex(SpeedCamOnlineFormatError, "several igoext files"):
+            SpeedCamOnlineReader().read(source)
+
+    def test_rejects_non_zip_input(self) -> None:
+        with self.assertRaisesRegex(SpeedCamOnlineFormatError, "not a ZIP"):
+            SpeedCamOnlineReader().read(io.BytesIO(CITYGUIDE_HEADER.encode()))
+
+    def test_member_format_errors_name_the_file(self) -> None:
+        for name, data in (
+            ("cityguide.bkm", b"1|Radars|1251\r\n"),
+            ("igoext.txt", b"X,Y\r\n"),
+            ("cityguide51.txt", b"2|Radars|1251\r\n"),
+        ):
+            with self.subTest(name=name):
+                source = speedcamonline_zip(**{name: data})
+
+                with self.assertRaisesRegex(SpeedCamOnlineFormatError, f"^{name}: "):
+                    SpeedCamOnlineReader().read(source)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 # openneodb
 
-Конвертер баз камер CityGuide, iGo и iGoExt в бинарную базу для видеорегистратора
-Neoline X-COP 9000c.
+Конвертер баз камер CityGuide, iGo, iGoExt и speedcamonline.ru в бинарную базу
+для видеорегистратора Neoline X-COP 9000c.
 
 ## Структура
 
@@ -9,8 +9,14 @@ Neoline X-COP 9000c.
 
 - [`openneodb.cityguide`](openneodb/cityguide/README.md) — чтение CityGuide
   Speedcam v2 (`.bkm`);
+- [`openneodb.cityguide51`](openneodb/cityguide51/README.md) — чтение списка
+  камер CityGuide 5.1 (`.txt`) с подробными типами объектов; в списке нет
+  курса и скорости, поэтому он используется только `openneodb.speedcamonline`
+  и отдельной команды `neodb` не имеет;
 - [`openneodb.igo`](openneodb/igo/README.md) — чтение iGo и iGoExt
   (`.txt`);
+- [`openneodb.speedcamonline`](openneodb/speedcamonline/README.md) — склейка
+  экспортов speedcamonline.ru iGoExt, CityGuide 5.1 и CityGuide BKM из ZIP;
 - [`openneodb.db`](openneodb/db/README.md) — формирование базы Neoline
   (`*_Baza_GPS.db`);
 - `openneodb.rows` — общий разбор значений строк для readers;
@@ -36,18 +42,34 @@ neodb igo [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 neodb igoext [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 # генерация из cityguide
 neodb cityguide [-i INPUT] [-o OUTPUT] [--date DDMMYY]
-# генерация напрямую из speedcamonline.ru
-curl https://speedcamonline.ru/cg77/Rus | neodb cityguide -o X-COP_9000c_Baza_GPS.db
+# генерация из ZIP с экспортами speedcamonline.ru
+neodb speedcamonline [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 # справка и версия
 neodb --help
 neodb --version
+```
+
+ZIP принимает только `speedcamonline`; остальные команды читают один файл
+своего формата. Архив собирается из трёх экспортов одной карты, имена файлов
+внутри фиксированы:
+
+```bash
+curl -o igoext.txt https://speedcamonline.ru/igoext/Rus/
+curl -o cityguide51.txt https://speedcamonline.ru/cityguide/Rus/
+curl -o cityguide.bkm https://speedcamonline.ru/cg77/Rus
+zip speedcamonline.zip igoext.txt cityguide51.txt cityguide.bkm
+neodb speedcamonline -i speedcamonline.zip -o X-COP_9000c_Baza_GPS.db
+# или через pipe
+cat speedcamonline.zip | neodb speedcamonline -o X-COP_9000c_Baza_GPS.db
 ```
 
 ## Ежедневная база России
 
 [Скачать свежую базу](https://github.com/korableg/openneodb/releases/latest).
 
-База публикуется ежедневно в релизах `russia-YYYY-MM-DD`; дата берётся по UTC.
+База собирается командой `neodb speedcamonline` из экспортов карты `Rus`
+speedcamonline.ru и публикуется ежедневно в релизах `russia-YYYY-MM-DD`;
+дата берётся по UTC.
 Повторный запуск в тот же день обновляет архив этого релиза. После публикации
 удаляются ежедневные релизы и их теги, опубликованные больше 30 дней назад.
 Git-тег `russia_latest` указывает на ту же ревизию, что и тег последнего
@@ -71,15 +93,17 @@ with open("X-COP_9000c_Baza_GPS.db", "wb") as target:
     target.write(data)
 ```
 
-- `IGoReader`, `IGoExtReader` и `CityGuideReader` через `.read(source)` принимают
-  бинарный поток и возвращают `ReadResult`: кортеж `records` и статистику
-  `stats` (`read`, `skipped`, `fallback`, `warning_messages`). Библиотека
-  ничего не печатает и не пишет в лог.
+- `IGoReader`, `IGoExtReader`, `CityGuideReader`, `CityGuide51Reader` и
+  `SpeedCamOnlineReader` через `.read(source)` принимают бинарный поток
+  (у `SpeedCamOnlineReader` — ZIP) и возвращают `ReadResult`: кортеж
+  `records` и статистику `stats` (`read`, `skipped`, `fallback`,
+  `warning_messages`). Библиотека ничего не печатает и не пишет в лог.
 - `NeolineDBWriter(date).build(records)` принимает любые `CameraRecord`
   и возвращает готовую базу как `bytes`; дата — строка `DDMMYY`.
-- Ошибки: `IGoFormatError`, `CityGuideFormatError` (весь входной файл
-  некорректен) и `NeolineDBError` (неверная дата, запись вне диапазона,
-  превышен размер базы). Все наследуют `ValueError`.
+- Ошибки: `IGoFormatError`, `CityGuideFormatError`, `CityGuide51FormatError`,
+  `SpeedCamOnlineFormatError` (весь входной файл или архив некорректен) и
+  `NeolineDBError` (неверная дата, запись вне диапазона, превышен размер
+  базы). Все наследуют `ValueError`.
 - Пакет содержит аннотации типов (`py.typed`), версия — `openneodb.__version__`.
 
 ### `CameraRecord`

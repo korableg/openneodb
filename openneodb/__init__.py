@@ -1,4 +1,5 @@
 from .cityguide import CityGuideFormatError, CityGuideReader
+from .cityguide51 import CityGuide51FormatError, CityGuide51Reader
 from .db import (
     FALLBACK_CAMERA_TYPE,
     MAX_ALERT_DISTANCE,
@@ -13,6 +14,7 @@ from .db import (
     ReadResult,
 )
 from .igo import IGoExtReader, IGoFormatError, IGoReader
+from .speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
 
 try:
     from ._version import __version__
@@ -28,6 +30,8 @@ __all__ = (
     "CameraRecord",
     "CameraType",
     "DirectionType",
+    "CityGuide51FormatError",
+    "CityGuide51Reader",
     "CityGuideFormatError",
     "CityGuideReader",
     "IGoExtReader",
@@ -37,5 +41,7 @@ __all__ = (
     "NeolineDBWriter",
     "ReaderStats",
     "ReadResult",
+    "SpeedCamOnlineFormatError",
+    "SpeedCamOnlineReader",
     "__version__",
 )

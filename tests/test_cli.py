@@ -1,12 +1,36 @@
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = [sys.executable, "-m", "openneodb"]
+SPEEDCAMONLINE_MEMBERS = {
+    "igoext.txt": (
+        b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\r\n"
+        b"1,37.1,55.1,192,60,1,90\r\n"
+    ),
+    "cityguide.bkm": (
+        b"2|Radars|1251\r\n"
+        b"18059|RU-1|55.1|37.1|1709|60|1713|0|1705|270|1706|150|\r\n"
+    ),
+    "cityguide51.txt": (
+        "1|> Камеры Гибдд|1251|\r\n"
+        "1. ДПС|55.1|37.1\r\n"
+    ).encode("cp1251"),
+}
+
+
+def zip_bytes(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
 
 
 class CLITest(unittest.TestCase):
@@ -59,6 +83,19 @@ class CLITest(unittest.TestCase):
         self.assertTrue(process.stdout.startswith(b"BRMSC"))
         self.assertNotIn(b"records", process.stdout)
         self.assertIn(b"1 records", process.stderr)
+
+    def test_cityguide51_is_not_a_command(self) -> None:
+        process = subprocess.run(
+            [*CLI, "cityguide51", "--date", "270926"],
+            cwd=ROOT,
+            input=SPEEDCAMONLINE_MEMBERS["cityguide51.txt"],
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(process.returncode, 2)
+        self.assertEqual(process.stdout, b"")
+        self.assertIn(b"invalid choice", process.stderr)
 
     def test_structural_error_does_not_touch_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -115,6 +152,60 @@ class CLITest(unittest.TestCase):
             self.assertEqual(process.returncode, 0, process.stderr.decode())
             self.assertTrue(output_path.read_bytes().startswith(b"BRMSC"))
             self.assertEqual(list(Path(directory).iterdir()), [output_path])
+
+    def test_speedcamonline_reads_zip_from_file_and_stdin(self) -> None:
+        source = zip_bytes(SPEEDCAMONLINE_MEMBERS)
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / "speedcamonline.zip"
+            input_path.write_bytes(source)
+            for arguments, stdin in ((["-i", str(input_path)], None), ([], source)):
+                with self.subTest(arguments=arguments):
+                    process = subprocess.run(
+                        [*CLI, "speedcamonline", *arguments, "--date", "270926"],
+                        cwd=ROOT,
+                        input=stdin,
+                        capture_output=True,
+                        check=False,
+                    )
+
+                    self.assertEqual(process.returncode, 0, process.stderr.decode())
+                    self.assertTrue(process.stdout.startswith(b"BRMSC"))
+                    self.assertIn(b"1 records", process.stderr)
+
+    def test_only_speedcamonline_accepts_zip(self) -> None:
+        source = zip_bytes(SPEEDCAMONLINE_MEMBERS)
+        for name in ("igo", "igoext", "cityguide"):
+            with self.subTest(format=name):
+                process = subprocess.run(
+                    [*CLI, name, "--date", "270926"],
+                    cwd=ROOT,
+                    input=source,
+                    capture_output=True,
+                    check=False,
+                )
+
+                self.assertEqual(process.returncode, 1)
+                self.assertEqual(process.stdout, b"")
+                self.assertIn(b"accepted only by speedcamonline", process.stderr)
+
+    def test_speedcamonline_missing_member_does_not_touch_output(self) -> None:
+        members = dict(SPEEDCAMONLINE_MEMBERS)
+        del members["cityguide51.txt"]
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "result.db"
+            output_path.write_bytes(b"existing")
+
+            process = subprocess.run(
+                [*CLI, "speedcamonline", "-o", str(output_path)],
+                cwd=ROOT,
+                input=zip_bytes(members),
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(process.returncode, 1)
+            self.assertEqual(output_path.read_bytes(), b"existing")
+            self.assertIn(b"ERROR: ZIP lacks cityguide51", process.stderr)
 
     def test_help_is_written_to_stderr(self) -> None:
         process = subprocess.run(

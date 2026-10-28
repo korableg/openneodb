@@ -1,4 +1,5 @@
 import argparse
+import io
 import logging
 import os
 import sys
@@ -11,17 +12,29 @@ from . import __version__
 from .cityguide import CityGuideFormatError, CityGuideReader
 from .db import NeolineDBError, NeolineDBWriter, ReadResult
 from .igo import IGoExtReader, IGoFormatError, IGoReader
+from .speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
 
 
 class Reader(Protocol):
     def read(self, source: BinaryIO) -> ReadResult: ...
 
 
+class InputFormatError(ValueError):
+    pass
+
+
 READERS: dict[str, tuple[Callable[[], Reader], str]] = {
     "igo": (IGoReader, "read an iGo speed-camera CSV"),
     "igoext": (IGoExtReader, "read an iGoExt speed-camera CSV"),
     "cityguide": (CityGuideReader, "read a CityGuide Speedcam v2 BKM export"),
+    "speedcamonline": (
+        SpeedCamOnlineReader,
+        "read a ZIP of speedcamonline.ru cityguide, cityguide51 and igoext exports",
+    ),
 }
+ZIP_FORMATS = frozenset({"speedcamonline"})
+# Local file header and the end record of an empty archive.
+ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06")
 
 
 class StderrArgumentParser(argparse.ArgumentParser):
@@ -32,7 +45,10 @@ class StderrArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = StderrArgumentParser(
         prog="neodb",
-        description="Convert CityGuide, iGo or iGoExt speed-camera data to Neoline DB",
+        description=(
+            "Convert CityGuide, iGo, iGoExt or speedcamonline.ru speed-camera data "
+            "to Neoline DB"
+        ),
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
@@ -52,11 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def read_source(path: str | None, reader: Reader) -> ReadResult:
-    if path is None:
-        return reader.read(sys.stdin.buffer)
-    with Path(path).open("rb") as source:
-        return reader.read(source)
+def read_source(path: str | None, reader: Reader, accepts_zip: bool) -> ReadResult:
+    data = sys.stdin.buffer.read() if path is None else Path(path).read_bytes()
+    if not accepts_zip and data.startswith(ZIP_SIGNATURES):
+        raise InputFormatError("ZIP input is accepted only by speedcamonline")
+    return reader.read(io.BytesIO(data))
 
 
 def write_database(path: str | None, data: bytes) -> None:
@@ -95,7 +111,7 @@ def _new_file_mode() -> int:
 def run(args: argparse.Namespace, logger: logging.Logger) -> None:
     writer = NeolineDBWriter(date=args.date or datetime.now().strftime("%d%m%y"))
     reader_factory, _ = READERS[args.format]
-    result = read_source(args.input, reader_factory())
+    result = read_source(args.input, reader_factory(), args.format in ZIP_FORMATS)
     data = writer.build(result.records)
     write_database(args.output, data)
     for message in result.stats.warning_messages:
@@ -129,8 +145,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (
         CityGuideFormatError,
         IGoFormatError,
+        InputFormatError,
         NeolineDBError,
         OSError,
+        SpeedCamOnlineFormatError,
     ) as error:
         logger.error("%s", error)
         return 1
