@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openneodb"
 dynamic = ["version"]
-description = "Конвертер баз камер CityGuide, iGo и speedcamonline.ru в формат Neoline / CityGuide, iGo and speedcamonline.ru to Neoline speed-camera database converter"
+description = "Конвертер баз камер CityGuide, iGo, speedcamonline.ru и OpenSpeedcam в формат Neoline / CityGuide, iGo, speedcamonline.ru and OpenSpeedcam to Neoline speed-camera database converter"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Dmitry Titov" }]
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["neoline", "speedcam", "cityguide", "igo", "speedcamonline", "gps", "radar-detector"]
+keywords = ["neoline", "speedcam", "cityguide", "igo", "speedcamonline", "openspeedcam", "strelka", "gps", "radar-detector"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
@@ -45,6 +45,7 @@ packages = [
     "openneodb.db",
     "openneodb.igo",
     "openneodb.speedcamonline",
+    "openneodb.strelka",
 ]
 
 [tool.setuptools_scm]

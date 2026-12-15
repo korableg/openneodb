@@ -174,7 +174,7 @@ class CLITest(unittest.TestCase):
 
     def test_only_speedcamonline_accepts_zip(self) -> None:
         source = zip_bytes(SPEEDCAMONLINE_MEMBERS)
-        for name in ("igo", "igoext", "cityguide"):
+        for name in ("igo", "igoext", "cityguide", "strelka"):
             with self.subTest(format=name):
                 process = subprocess.run(
                     [*CLI, name, "--date", "270926"],
@@ -206,6 +206,42 @@ class CLITest(unittest.TestCase):
             self.assertEqual(process.returncode, 1)
             self.assertEqual(output_path.read_bytes(), b"existing")
             self.assertIn(b"ERROR: ZIP lacks cityguide51", process.stderr)
+
+    def test_strelka_reads_cp1251_export(self) -> None:
+        source = (
+            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION // OpenSpeedcam 15-12-2026 13:15\n"
+            "4,60.651221,56.805247,1,80,1,24 // a1 | 500 | 25 | 0 |  | Кордон | \n"
+            "5,60.6,56.8,18,20,1,24 // a2 | 100 | 15 | 0 |  |  | Каменка\n"
+        ).encode("cp1251")
+
+        process = subprocess.run(
+            [*CLI, "strelka", "--date", "151226"],
+            cwd=ROOT,
+            input=source,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(process.returncode, 0, process.stderr.decode())
+        self.assertTrue(process.stdout.startswith(b"BRMSC"))
+        self.assertIn(b"1 records, 2 input rows, 1 skipped", process.stderr)
+
+    def test_strelka_format_error_does_not_touch_output(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "result.db"
+            output_path.write_bytes(b"old")
+
+            process = subprocess.run(
+                [*CLI, "strelka", "-o", str(output_path), "--date", "151226"],
+                cwd=ROOT,
+                input=b"X,Y,TYPE\n",
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(process.returncode, 1)
+            self.assertIn(b"invalid Strelka header", process.stderr)
+            self.assertEqual(output_path.read_bytes(), b"old")
 
     def test_help_is_written_to_stderr(self) -> None:
         process = subprocess.run(

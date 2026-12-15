@@ -13,6 +13,7 @@ from .cityguide import CityGuideFormatError, CityGuideReader
 from .db import NeolineDBError, NeolineDBWriter, ReadResult
 from .igo import IGoExtReader, IGoFormatError, IGoReader
 from .speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
+from .strelka import StrelkaFormatError, StrelkaReader
 
 
 class Reader(Protocol):
@@ -31,6 +32,7 @@ READERS: dict[str, tuple[Callable[[], Reader], str]] = {
         SpeedCamOnlineReader,
         "read a ZIP of speedcamonline.ru cityguide, cityguide51 and igoext exports",
     ),
+    "strelka": (StrelkaReader, "read an OpenSpeedcam export in Strelka format"),
 }
 ZIP_FORMATS = frozenset({"speedcamonline"})
 # Local file header and the end record of an empty archive.
@@ -46,8 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = StderrArgumentParser(
         prog="neodb",
         description=(
-            "Convert CityGuide, iGo, iGoExt or speedcamonline.ru speed-camera data "
-            "to Neoline DB"
+            "Convert CityGuide, iGo, iGoExt, speedcamonline.ru or OpenSpeedcam "
+            "Strelka speed-camera data to Neoline DB"
         ),
     )
     parser.add_argument(
@@ -149,6 +151,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         NeolineDBError,
         OSError,
         SpeedCamOnlineFormatError,
+        StrelkaFormatError,
     ) as error:
         logger.error("%s", error)
         return 1

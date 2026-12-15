@@ -1,7 +1,7 @@
 # openneodb
 
-Конвертер баз камер CityGuide, iGo, iGoExt и speedcamonline.ru в бинарную базу
-для видеорегистратора Neoline X-COP 9000c.
+Конвертер баз камер CityGuide, iGo, iGoExt, speedcamonline.ru и OpenSpeedcam
+(формат «Стрелка») в бинарную базу для видеорегистратора Neoline X-COP 9000c.
 
 ## Структура
 
@@ -17,6 +17,8 @@
   (`.txt`);
 - [`openneodb.speedcamonline`](openneodb/speedcamonline/README.md) — склейка
   экспортов speedcamonline.ru iGoExt, CityGuide 5.1 и CityGuide BKM из ZIP;
+- [`openneodb.strelka`](openneodb/strelka/README.md) — чтение выгрузки
+  OpenSpeedcam в формате «Стрелка» (`.txt`);
 - [`openneodb.db`](openneodb/db/README.md) — формирование базы Neoline
   (`*_Baza_GPS.db`);
 - `openneodb.rows` — общий разбор значений строк для readers;
@@ -44,6 +46,8 @@ neodb igoext [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 neodb cityguide [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 # генерация из ZIP с экспортами speedcamonline.ru
 neodb speedcamonline [-i INPUT] [-o OUTPUT] [--date DDMMYY]
+# генерация из выгрузки OpenSpeedcam в формате «Стрелка»
+neodb strelka [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 # справка и версия
 neodb --help
 neodb --version
@@ -63,17 +67,30 @@ neodb speedcamonline -i speedcamonline.zip -o X-COP_9000c_Baza_GPS.db
 cat speedcamonline.zip | neodb speedcamonline -o X-COP_9000c_Baza_GPS.db
 ```
 
+Выгрузку OpenSpeedcam делают на [openspeedcam.net](https://openspeedcam.net)
+в разделе «Экспорт» после бесплатной регистрации: формат «Стрелка», нужная
+страна, типы камер. Дорожные опасности без камер `neodb strelka` пропускает
+сам:
+
+```bash
+neodb strelka -i Strelka.txt -o X-COP_9000c_Baza_GPS.db
+```
+
 ## Ежедневная база России
 
 [Скачать свежую базу](https://github.com/korableg/openneodb/releases/latest).
 
-База собирается командой `neodb speedcamonline` из экспортов карты `Rus`
-speedcamonline.ru и публикуется ежедневно в релизах `russia-YYYY-MM-DD`;
-дата берётся по UTC.
+База собирается командой `neodb strelka` из выгрузки камер России
+[OpenSpeedcam](https://openspeedcam.net) в формате «Стрелка» и публикуется
+ежедневно в релизах `russia-YYYY-MM-DD`; дата берётся по UTC. Релизы до
+`russia-2026-11-01` включительно собраны из speedcamonline.ru. Сборка не
+публикует базу меньше 60 000 камер.
 Повторный запуск в тот же день обновляет архив этого релиза. После публикации
 удаляются ежедневные релизы и их теги, опубликованные больше 30 дней назад.
 Git-тег `russia_latest` указывает на ту же ревизию, что и тег последнего
 опубликованного ежедневного релиза.
+Ручной запуск workflow с флажком `dry_run` собирает базу и выкладывает её
+артефактом запуска, не трогая релизы и теги.
 
 ## Использование как библиотеки
 
@@ -93,17 +110,17 @@ with open("X-COP_9000c_Baza_GPS.db", "wb") as target:
     target.write(data)
 ```
 
-- `IGoReader`, `IGoExtReader`, `CityGuideReader`, `CityGuide51Reader` и
-  `SpeedCamOnlineReader` через `.read(source)` принимают бинарный поток
-  (у `SpeedCamOnlineReader` — ZIP) и возвращают `ReadResult`: кортеж
+- `IGoReader`, `IGoExtReader`, `CityGuideReader`, `CityGuide51Reader`,
+  `SpeedCamOnlineReader` и `StrelkaReader` через `.read(source)` принимают
+  бинарный поток (у `SpeedCamOnlineReader` — ZIP) и возвращают `ReadResult`: кортеж
   `records` и статистику `stats` (`read`, `skipped`, `fallback`,
   `warning_messages`). Библиотека ничего не печатает и не пишет в лог.
 - `NeolineDBWriter(date).build(records)` принимает любые `CameraRecord`
   и возвращает готовую базу как `bytes`; дата — строка `DDMMYY`.
 - Ошибки: `IGoFormatError`, `CityGuideFormatError`, `CityGuide51FormatError`,
-  `SpeedCamOnlineFormatError` (весь входной файл или архив некорректен) и
-  `NeolineDBError` (неверная дата, запись вне диапазона, превышен размер
-  базы). Все наследуют `ValueError`.
+  `SpeedCamOnlineFormatError`, `StrelkaFormatError` (весь входной файл или
+  архив некорректен) и `NeolineDBError` (неверная дата, запись вне
+  диапазона, превышен размер базы). Все наследуют `ValueError`.
 - Пакет содержит аннотации типов (`py.typed`), версия — `openneodb.__version__`.
 
 ### `CameraRecord`
