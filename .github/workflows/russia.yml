@@ -59,7 +59,8 @@ jobs:
           # Posts JSON from stdin to an API path, saves the response to a file
           # and prints it on failure: errors come as {"message": "..."}.
           api() {
-            if ! curl --fail-with-body --show-error --silent --retry 2 \
+            # --compressed: the export comes gzip-encoded even unrequested.
+            if ! curl --compressed --fail-with-body --show-error --silent --retry 2 \
                 --connect-timeout 30 --max-time 900 \
                 --cookie "$cookies" --cookie-jar "$cookies" \
                 --header "Content-Type: application/json" \
