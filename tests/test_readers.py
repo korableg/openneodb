@@ -823,6 +823,17 @@ class StrelkaReaderTest(unittest.TestCase):
         self.assertEqual(third.direction, 180)
         self.assertEqual(fourth.direction, 0)
 
+    def test_reads_utf8_export(self) -> None:
+        source = (
+            STRELKA_HEADER
+            + f"1,37.1,55.1,1,60,1,90 // a1 | 300 | 15 | {STRELKA_MASK} |  | Кордон | Ивановка\n"
+        ).encode("utf-8")
+
+        result = StrelkaReader().read(io.BytesIO(source))
+
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.records[0].distance, 30)
+
     def test_plain_export_uses_firmware_distance_and_tolerance(self) -> None:
         source = strelka("1,37.1,55.1,1,60,1,90\n2,37.2,55.2,1,60,1,90 // a2\n")
 

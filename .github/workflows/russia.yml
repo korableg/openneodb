@@ -63,7 +63,7 @@ jobs:
                 --connect-timeout 30 --max-time 900 \
                 --cookie "$cookies" --cookie-jar "$cookies" \
                 --header "Content-Type: application/json" \
-                --data-binary @- --output "$2" \
+                --data-binary @- --output "$2" --dump-header "$2.headers" \
                 "https://openspeedcam.net/api/$1"; then
               echo "::error::OpenSpeedcam $1 failed: $(head -c 500 "$2")"
               return 1
@@ -97,7 +97,12 @@ jobs:
             saveToUserExport: false,
             userExportName: ""
           }' | api export/ "$sources/strelka.txt"
-          rm -f "$cookies"
+          # Login headers carry the session cookie; export headers do not.
+          rm -f "$cookies" "$sources/login.json.headers"
+          echo "Export: $(wc -c < "$sources/strelka.txt") bytes"
+          grep -iE '^(content-type|content-encoding|content-disposition):' \
+            "$sources/strelka.txt.headers" || true
+          cp "$sources/strelka.txt" openspeedcam_strelka.txt
           neodb strelka -i "$sources/strelka.txt" \
             --date "$database_date" -o X-COP_9000c_Baza_GPS.db
           python - <<'PY'
@@ -120,11 +125,14 @@ jobs:
           echo "release_date=$release_date" >> "$GITHUB_OUTPUT"
           echo "release_tag=russia-$release_date" >> "$GITHUB_OUTPUT"
       - name: Upload dry-run database
-        if: ${{ inputs.dry_run }}
+        if: ${{ always() && inputs.dry_run }}
         uses: actions/upload-artifact@v6
         with:
           name: russia-dry-run
-          path: ${{ steps.database.outputs.archive }}
+          path: |
+            neoline_x-cop_9000c_russia_*.zip
+            openspeedcam_strelka.txt
+          if-no-files-found: warn
       - name: Publish dated database
         if: ${{ !inputs.dry_run }}
         env:

@@ -61,10 +61,7 @@ class StrelkaReader:
     MAX_TOLERANCE = 45
 
     def read(self, source: BinaryIO) -> ReadResult:
-        try:
-            text = source.read().decode("cp1251")
-        except UnicodeDecodeError as error:
-            raise StrelkaFormatError("Strelka input must use CP1251") from error
+        text = self._decode(source.read())
         lines = text.splitlines()
         if not lines:
             raise StrelkaFormatError("empty Strelka input")
@@ -99,6 +96,21 @@ class StrelkaReader:
                 "for Strelka; the file is likely in another format"
             )
         return ReadResult(tuple(records), stats)
+
+    @staticmethod
+    def _decode(data: bytes) -> str:
+        # Browser downloads come in CP1251, API responses in UTF-8. CP1251
+        # Cyrillic is practically never valid UTF-8, so try UTF-8 first.
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+        try:
+            return data.decode("cp1251")
+        except UnicodeDecodeError as error:
+            raise StrelkaFormatError(
+                "Strelka input must use UTF-8 or CP1251"
+            ) from error
 
     def _validate_header(self, line: str) -> None:
         columns = tuple(
