@@ -69,10 +69,17 @@ jobs:
               return 1
             fi
           }
-          jq -n --arg login "$OPENSPEEDCAM_LOGIN" \
-            --arg password "$OPENSPEEDCAM_PASSWORD" \
-            '{login: $login, password: $password}' \
-            | api auth/login "$sources/login.json"
+          # Secrets pasted with a trailing newline would fail the login.
+          login=$(printf '%s' "$OPENSPEEDCAM_LOGIN" | tr -d '\r\n')
+          password=$(printf '%s' "$OPENSPEEDCAM_PASSWORD" | tr -d '\r\n')
+          if ! jq -n --arg login "$login" --arg password "$password" \
+              '{login: $login, password: $password}' \
+              | api auth/login "$sources/login.json"; then
+            if [[ "$login" == *@* ]]; then
+              echo "::error::OPENSPEEDCAM_LOGIN looks like an e-mail; the site signs in by username"
+            fi
+            exit 1
+          fi
           # Cameras only: road hazards have no Neoline type, and mobile
           # ambushes are absent from Strelka exports.
           jq -n '{
