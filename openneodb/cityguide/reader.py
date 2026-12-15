@@ -1,8 +1,6 @@
 from typing import BinaryIO
 
 from ..db import (
-    MAX_ALERT_DISTANCE,
-    MIN_ALERT_DISTANCE,
     CameraFlags,
     CameraRecord,
     CameraType,
@@ -14,6 +12,7 @@ from ..rows import (
     MAX_LATITUDE,
     MAX_LONGITUDE,
     RowError,
+    alert_distance,
     check_range,
     map_camera_type,
     optional_integer,
@@ -136,25 +135,7 @@ class CityGuideReader:
         metres = self._tag_integer(tags, tag, 0, line_number, stats)
         if metres < 0:
             raise RowError(f"tag {tag}={metres} must not be negative")
-        return self._distance(metres, tag, line_number, stats)
-
-    @staticmethod
-    def _distance(metres: int, tag: str, line_number: int, stats: ReaderStats) -> int:
-        distance = metres // 10
-        if metres and distance == 0:
-            # 0 means the 500 m default, not "closer than 10 m".
-            stats.warn(
-                line_number,
-                f"tag {tag}={metres} raised to {MIN_ALERT_DISTANCE * 10} metres",
-            )
-            return MIN_ALERT_DISTANCE
-        if distance > MAX_ALERT_DISTANCE:
-            stats.warn(
-                line_number,
-                f"tag {tag}={metres} clamped to {MAX_ALERT_DISTANCE * 10} metres",
-            )
-            return MAX_ALERT_DISTANCE
-        return distance
+        return alert_distance(metres, f"tag {tag}", line_number, stats)
 
     @staticmethod
     def _tags(

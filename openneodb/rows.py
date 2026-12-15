@@ -1,7 +1,12 @@
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from typing import Mapping, TypeVar
 
-from .db import FALLBACK_CAMERA_TYPE, ReaderStats
+from .db import (
+    FALLBACK_CAMERA_TYPE,
+    MAX_ALERT_DISTANCE,
+    MIN_ALERT_DISTANCE,
+    ReaderStats,
+)
 
 MAX_LATITUDE = 90
 MAX_LONGITUDE = 180
@@ -65,3 +70,24 @@ def map_camera_type(
         )
         return FALLBACK_CAMERA_TYPE
     return camera_type
+
+
+def alert_distance(
+    metres: int, name: str, line_number: int, stats: ReaderStats
+) -> int:
+    """Metres to the decametre alert distance byte within firmware limits."""
+    distance = metres // 10
+    if metres and distance == 0:
+        # 0 means the 500 m default, not "closer than 10 m".
+        stats.warn(
+            line_number,
+            f"{name}={metres} raised to {MIN_ALERT_DISTANCE * 10} metres",
+        )
+        return MIN_ALERT_DISTANCE
+    if distance > MAX_ALERT_DISTANCE:
+        stats.warn(
+            line_number,
+            f"{name}={metres} clamped to {MAX_ALERT_DISTANCE * 10} metres",
+        )
+        return MAX_ALERT_DISTANCE
+    return distance

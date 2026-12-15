@@ -6,10 +6,13 @@ from openneodb.cityguide import CityGuideFormatError, CityGuideReader
 from openneodb.cityguide51 import CityGuide51FormatError, CityGuide51Reader
 from openneodb.igo import IGoExtReader, IGoFormatError, IGoReader
 from openneodb.speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
+from openneodb.strelka import StrelkaFormatError, StrelkaReader
 
 IGOEXT_HEADER = "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\r\n"
 CITYGUIDE_HEADER = "2|Radars|1251\r\n"
 CITYGUIDE51_HEADER = "1|> Камеры Гибдд|1251|CityPlan01:24|65|1001\r\n"
+STRELKA_HEADER = "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION // OpenSpeedcam 15-12-2026 13:15\n"
+STRELKA_MASK = "0" * 52
 
 
 def speedcamonline_zip(
@@ -768,6 +771,170 @@ class SpeedCamOnlineReaderTest(unittest.TestCase):
 
                 with self.assertRaisesRegex(SpeedCamOnlineFormatError, f"^{name}: "):
                     SpeedCamOnlineReader().read(source)
+
+
+def strelka(rows: str) -> io.BytesIO:
+    return io.BytesIO((STRELKA_HEADER + rows).encode("cp1251"))
+
+
+class StrelkaReaderTest(unittest.TestCase):
+    def test_maps_camera_types(self) -> None:
+        source = strelka(
+            f"1,37.1,55.1,1,60,1,24 // a1 | 500 | 25 | {STRELKA_MASK} |  | Кордон | \n"
+            f"2,37.2,55.2,3,60,1,24 // a2 | 500 | 15 | {STRELKA_MASK} |  | Автоураган | \n"
+            f"3,37.3,55.3,10,60,1,24 // a3 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
+            f"4,37.4,55.4,11,60,1,24 // a4 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
+            f"5,37.5,55.5,12,60,1,24 // a5 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
+            f"6,37.6,55.6,23,60,1,24 // a6 | 500 | 15 | {STRELKA_MASK} |  | - | \n"
+        )
+
+        result = StrelkaReader().read(source)
+
+        self.assertEqual(
+            [record.camera_type for record in result.records],
+            [0x06, 0x01, 0x0B, 0x06, 0x06, 0x07],
+        )
+        self.assertEqual(
+            [record.flags for record in result.records], [0, 0x02, 0, 0, 0, 0]
+        )
+        self.assertEqual(result.stats.fallback, 0)
+        self.assertEqual(result.stats.warning_messages, [])
+
+    def test_reads_fields_and_turns_camera_heading_to_traffic_heading(self) -> None:
+        source = strelka(
+            f"4,60.651221,56.805247,1,80,2,24 // a1 | 350 | 25 | {STRELKA_MASK} |  | Кордон | Екатеринбург\n"
+            f"5,60.651473,56.805182,1,40,0,221 // a2 | 150 | 15 | {STRELKA_MASK} |  |  | \n"
+            f"6,60.6,56.8,1,60,1,360 // a3 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
+            f"7,60.6,56.8,1,60,1,180 // a4 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
+        )
+
+        first, second, third, fourth = StrelkaReader().read(source).records
+
+        self.assertEqual(first.latitude, 568052)
+        self.assertEqual(first.longitude, 606512)
+        self.assertEqual(first.speed, 80)
+        self.assertEqual(first.direction_type, 2)
+        self.assertEqual(first.direction, 204)
+        self.assertEqual(first.distance, 35)
+        self.assertEqual(first.tolerance, 25)
+        self.assertEqual(second.direction_type, 0)
+        self.assertEqual(second.direction, 41)
+        self.assertEqual(second.distance, 15)
+        self.assertEqual(third.direction, 180)
+        self.assertEqual(fourth.direction, 0)
+
+    def test_plain_export_uses_firmware_distance_and_tolerance(self) -> None:
+        source = strelka("1,37.1,55.1,1,60,1,90\n2,37.2,55.2,1,60,1,90 // a2\n")
+
+        result = StrelkaReader().read(source)
+
+        self.assertEqual([record.distance for record in result.records], [0, 0])
+        self.assertEqual([record.tolerance for record in result.records], [0, 0])
+        self.assertEqual(result.stats.warning_messages, [])
+
+    def test_distance_and_tolerance_follow_firmware_limits(self) -> None:
+        source = strelka(
+            f"1,37.1,55.1,1,60,1,90 // a1 | 1 | 55 | {STRELKA_MASK} |  |  | \n"
+            f"2,37.2,55.2,1,60,1,90 // a2 | 2500 | 45 | {STRELKA_MASK} |  |  | \n"
+            f"3,37.3,55.3,1,60,1,90 // a3 | 0 | 0 | {STRELKA_MASK} |  |  | \n"
+        )
+
+        result = StrelkaReader().read(source)
+
+        first, second, third = result.records
+        self.assertEqual((first.distance, first.tolerance), (10, 45))
+        self.assertEqual((second.distance, second.tolerance), (200, 45))
+        self.assertEqual((third.distance, third.tolerance), (0, 0))
+        self.assertEqual(
+            result.stats.warning_messages,
+            [
+                "line 2: DISTANCE=1 raised to 100 metres",
+                "line 3: DISTANCE=2500 clamped to 2000 metres",
+                "1 ANGLE values above 45 clamped to 45 degrees",
+            ],
+        )
+
+    def test_skips_road_hazards_with_one_warning_per_type(self) -> None:
+        source = strelka(
+            "1,37.1,55.1,18,20,1,90 // a1 | 100 | 15 | | | | \n"
+            "2,37.2,55.2,18,20,1,90 // a2 | 100 | 15 | | | | \n"
+            "3,37.3,55.3,100,60,1,90 // a3 | 500 | 15 | | | | Каменка\n"
+            "4,37.4,55.4,1,60,1,90\n"
+        )
+
+        result = StrelkaReader().read(source)
+
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.stats.read, 4)
+        self.assertEqual(result.stats.skipped, 3)
+        self.assertEqual(
+            result.stats.warning_messages,
+            [
+                "2 road hazards of TYPE 18 skipped",
+                "1 road hazards of TYPE 100 skipped",
+            ],
+        )
+
+    def test_unknown_type_falls_back_to_stationary_radar(self) -> None:
+        source = strelka("1,37.1,55.1,99,60,1,90\n2,37.2,55.2,1,60,1,90\n")
+
+        result = StrelkaReader().read(source)
+
+        self.assertEqual(result.records[0].camera_type, 0x06)
+        self.assertEqual(result.stats.fallback, 1)
+        self.assertEqual(
+            result.stats.warning_messages, ["line 2: unknown TYPE 99, using 0x06"]
+        )
+
+    def test_rejects_file_with_mostly_unknown_types(self) -> None:
+        source = strelka("1,37.1,55.1,99,60,1,90\n2,37.2,55.2,98,60,1,90\n")
+
+        with self.assertRaisesRegex(StrelkaFormatError, "2 of 2 TYPE values"):
+            StrelkaReader().read(source)
+
+    def test_skips_invalid_rows_with_warnings(self) -> None:
+        source = strelka(
+            "1,37.1,55.1,,60,1,90\n"
+            "2,37.2,55.2,1,60,1\n"
+            "3,-37.3,55.3,1,60,1,90\n"
+            "4,37.4,55.4,1,60,3,90\n"
+            "5,37.5,55.5,1,60,1,361\n"
+            "6,37.6,55.6,1,,1,90\n"
+            "7,37.7,55.7,1,60,1,90 // a7 | far | 15\n"
+            "8,37.8,55.8,1,60,1,90 // a8 | -5 | 15\n"
+            "\n"
+            "9,37.9,55.9,1,60,1,90\n"
+        )
+
+        result = StrelkaReader().read(source)
+
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.stats.read, 9)
+        self.assertEqual(result.stats.skipped, 8)
+        self.assertEqual(
+            result.stats.warning_messages,
+            [
+                "line 2: blank TYPE, row skipped",
+                "line 3: expected 7 CSV columns, got 6, row skipped",
+                "line 4: X=-37.3 is outside 0..180 (N/E only), row skipped",
+                "line 5: DIRTYPE=3 is outside 0..2, row skipped",
+                "line 6: DIRECTION=361 is outside 0..360, row skipped",
+                "line 7: blank SPEED, row skipped",
+                "line 8: invalid DISTANCE value 'far', row skipped",
+                "line 9: DISTANCE=-5 must not be negative, row skipped",
+            ],
+        )
+
+    def test_rejects_invalid_input(self) -> None:
+        for name, data in (
+            ("empty", b""),
+            ("header", b"X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"),
+            ("igo", b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION,DISTANCE,ANGLE\n"),
+            ("encoding", STRELKA_HEADER.encode() + b"1,37.1,55.1,1,60,1,90 // \x98\n"),
+        ):
+            with self.subTest(name=name):
+                with self.assertRaises(StrelkaFormatError):
+                    StrelkaReader().read(io.BytesIO(data))
 
 
 if __name__ == "__main__":

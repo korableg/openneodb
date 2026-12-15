@@ -15,6 +15,7 @@ from .db import (
 )
 from .igo import IGoExtReader, IGoFormatError, IGoReader
 from .speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
+from .strelka import StrelkaFormatError, StrelkaReader
 
 try:
     from ._version import __version__
@@ -43,5 +44,7 @@ __all__ = (
     "ReadResult",
     "SpeedCamOnlineFormatError",
     "SpeedCamOnlineReader",
+    "StrelkaFormatError",
+    "StrelkaReader",
     "__version__",
 )

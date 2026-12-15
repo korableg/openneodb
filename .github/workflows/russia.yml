@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build the database as an artifact without touching releases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,37 +39,87 @@ jobs:
         run: python -m pip install .
       - name: Generate database and archive
         id: database
+        env:
+          OPENSPEEDCAM_LOGIN: ${{ secrets.OPENSPEEDCAM_LOGIN }}
+          OPENSPEEDCAM_PASSWORD: ${{ secrets.OPENSPEEDCAM_PASS }}
+          # A partial export must not become the latest release: publishing
+          # also removes releases older than 30 days.
+          MIN_RECORDS: "60000"
         run: |
           set -euo pipefail
+          if [[ -z "$OPENSPEEDCAM_LOGIN" || -z "$OPENSPEEDCAM_PASSWORD" ]]; then
+            echo "::error::Set OPENSPEEDCAM_LOGIN and OPENSPEEDCAM_PASS secrets"
+            exit 1
+          fi
           release_date=$(date -u +%F)
           database_date=$(date -u -d "$release_date" +%d%m%y)
-          sources="$RUNNER_TEMP/speedcamonline"
+          sources="$RUNNER_TEMP/openspeedcam"
           mkdir -p "$sources"
-          download() {
-            curl --fail --show-error --silent --location --retry 2 \
-              --connect-timeout 30 --max-time 900 \
-              --output "$sources/$1" "https://speedcamonline.ru/$2"
+          cookies="$sources/cookies.txt"
+          # Posts JSON from stdin to an API path, saves the response to a file
+          # and prints it on failure: errors come as {"message": "..."}.
+          api() {
+            if ! curl --fail-with-body --show-error --silent --retry 2 \
+                --connect-timeout 30 --max-time 900 \
+                --cookie "$cookies" --cookie-jar "$cookies" \
+                --header "Content-Type: application/json" \
+                --data-binary @- --output "$2" \
+                "https://openspeedcam.net/api/$1"; then
+              echo "::error::OpenSpeedcam $1 failed: $(head -c 500 "$2")"
+              return 1
+            fi
           }
-          download cityguide.bkm cg77/Rus
-          download cityguide51.txt cityguide/Rus/
-          download igoext.txt igoext/Rus/
-          zip -j -q "$sources/speedcamonline.zip" \
-            "$sources/cityguide.bkm" "$sources/cityguide51.txt" "$sources/igoext.txt"
-          neodb speedcamonline -i "$sources/speedcamonline.zip" \
+          jq -n --arg login "$OPENSPEEDCAM_LOGIN" \
+            --arg password "$OPENSPEEDCAM_PASSWORD" \
+            '{login: $login, password: $password}' \
+            | api auth/login "$sources/login.json"
+          # Cameras only: road hazards have no Neoline type, and mobile
+          # ambushes are absent from Strelka exports.
+          jq -n '{
+            format: "Strelka",
+            extended: true,
+            withIdPoint: true,
+            rating: 0,
+            country: ["RU"],
+            types: [
+              "static_cam", "control_cam_red", "speed_cam",
+              "traffic_control_ot", "video_control", "dummy",
+              "stationary_porst_dps"
+            ],
+            selectMiddlePoints: false,
+            saveToUserExport: false,
+            userExportName: ""
+          }' | api export/ "$sources/strelka.txt"
+          rm -f "$cookies"
+          neodb strelka -i "$sources/strelka.txt" \
             --date "$database_date" -o X-COP_9000c_Baza_GPS.db
           python - <<'PY'
+          import os
           from pathlib import Path
           from openneodb import NeolineDBWriter
 
-          if Path("X-COP_9000c_Baza_GPS.db").stat().st_size <= NeolineDBWriter.HEADER_SIZE:
-              raise SystemExit("Generated database contains no camera records")
+          size = Path("X-COP_9000c_Baza_GPS.db").stat().st_size
+          records = (size - NeolineDBWriter.HEADER_SIZE) // NeolineDBWriter.RECORD_SIZE
+          minimum = int(os.environ["MIN_RECORDS"])
+          if records < minimum:
+              raise SystemExit(
+                  f"Generated database has {records} camera records, "
+                  f"expected at least {minimum}"
+              )
           PY
           archive="neoline_x-cop_9000c_russia_${release_date}.zip"
           zip "$archive" X-COP_9000c_Baza_GPS.db
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
           echo "release_date=$release_date" >> "$GITHUB_OUTPUT"
           echo "release_tag=russia-$release_date" >> "$GITHUB_OUTPUT"
+      - name: Upload dry-run database
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: russia-dry-run
+          path: ${{ steps.database.outputs.archive }}
       - name: Publish dated database
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -84,13 +139,14 @@ jobs:
             gh release create "$RELEASE_TAG" "$ARCHIVE" \
               --target "$TARGET_COMMIT" \
               --title "Russia GPS database $RELEASE_DATE" \
-              --notes "Daily Russia camera database for Neoline X-COP 9000c." \
+              --notes "Daily Russia camera database for Neoline X-COP 9000c. Source: OpenSpeedcam (https://openspeedcam.net)." \
               --latest
           else
             cat "$error_file" >&2
             exit 1
           fi
       - name: Update russia_latest tag
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -111,6 +167,7 @@ jobs:
             exit 1
           fi
       - name: Remove dated releases older than 30 days
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
