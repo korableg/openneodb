@@ -64,26 +64,20 @@ jobs:
                 --connect-timeout 30 --max-time 900 \
                 --cookie "$cookies" --cookie-jar "$cookies" \
                 --header "Content-Type: application/json" \
-                --data-binary @- --output "$2" --dump-header "$2.headers" \
+                --data-binary @- --output "$2" \
                 "https://openspeedcam.net/api/$1"; then
               echo "::error::OpenSpeedcam $1 failed: $(head -c 500 "$2")"
               return 1
             fi
           }
-          # Secrets pasted with a trailing newline would fail the login.
-          login=$(printf '%s' "$OPENSPEEDCAM_LOGIN" | tr -d '\r\n')
-          password=$(printf '%s' "$OPENSPEEDCAM_PASSWORD" | tr -d '\r\n')
-          if ! jq -n --arg login "$login" --arg password "$password" \
-              '{login: $login, password: $password}' \
-              | api auth/login "$sources/login.json"; then
-            if [[ "$login" == *@* ]]; then
-              echo "::error::OPENSPEEDCAM_LOGIN looks like an e-mail; the site signs in by username"
-            fi
-            exit 1
-          fi
-          # Cameras only: road hazards have no Neoline type, and mobile
-          # ambushes are absent from Strelka exports.
-          jq -n '{
+          jq -n --arg login "$OPENSPEEDCAM_LOGIN" \
+            --arg password "$OPENSPEEDCAM_PASSWORD" \
+            '{login: $login, password: $password}' \
+            | api auth/login "$sources/login.json"
+          # Cameras and mobile ambushes confirmed within a year; road hazards
+          # have no Neoline type.
+          confirmed=$(date -u -d "$release_date -1 year" +%F)
+          jq -n --arg confirmed "$confirmed" '{
             format: "Strelka",
             extended: true,
             withIdPoint: true,
@@ -92,17 +86,15 @@ jobs:
             types: [
               "static_cam", "control_cam_red", "speed_cam",
               "traffic_control_ot", "video_control", "dummy",
-              "stationary_porst_dps"
+              "stationary_porst_dps", "mobile_ambush"
             ],
+            confirmed: $confirmed,
+            selectOnlyConfirmed: true,
             selectMiddlePoints: false,
             saveToUserExport: false,
             userExportName: ""
           }' | api export/ "$sources/strelka.txt"
-          # Login headers carry the session cookie; export headers do not.
-          rm -f "$cookies" "$sources/login.json.headers"
-          echo "Export: $(wc -c < "$sources/strelka.txt") bytes"
-          grep -iE '^(content-type|content-encoding|content-disposition):' \
-            "$sources/strelka.txt.headers" || true
+          rm -f "$cookies"
           cp "$sources/strelka.txt" openspeedcam_strelka.txt
           neodb strelka -i "$sources/strelka.txt" \
             --date "$database_date" -o X-COP_9000c_Baza_GPS.db

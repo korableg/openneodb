@@ -786,16 +786,17 @@ class StrelkaReaderTest(unittest.TestCase):
             f"4,37.4,55.4,11,60,1,24 // a4 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
             f"5,37.5,55.5,12,60,1,24 // a5 | 500 | 15 | {STRELKA_MASK} |  |  | \n"
             f"6,37.6,55.6,23,60,1,24 // a6 | 500 | 15 | {STRELKA_MASK} |  | - | \n"
+            f"7,37.7,55.7,5,90,1,24 // a7 | 600 | 20 | {STRELKA_MASK} | 13-10-2026 |  | \n"
         )
 
         result = StrelkaReader().read(source)
 
         self.assertEqual(
             [record.camera_type for record in result.records],
-            [0x06, 0x01, 0x0B, 0x06, 0x06, 0x07],
+            [0x06, 0x01, 0x0B, 0x06, 0x06, 0x07, 0x06],
         )
         self.assertEqual(
-            [record.flags for record in result.records], [0, 0x02, 0, 0, 0, 0]
+            [record.flags for record in result.records], [0, 0x02, 0, 0, 0, 0, 0]
         )
         self.assertEqual(result.stats.fallback, 0)
         self.assertEqual(result.stats.warning_messages, [])

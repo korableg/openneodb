@@ -46,6 +46,7 @@ class StrelkaReader:
     TYPE_MAPPING = {
         1: CameraType.STATIONARY_RADAR,  # static camera
         3: CameraType.STRELKA,  # red light control
+        5: CameraType.STATIONARY_RADAR,  # mobile ambush, as in CityGuide 5.1
         10: CameraType.DUMMY_CAMERA,
         11: CameraType.STATIONARY_RADAR,  # lane control
         12: CameraType.STATIONARY_RADAR,  # video control
