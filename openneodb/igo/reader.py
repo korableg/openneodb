@@ -1,40 +1,45 @@
 import csv
 import io
-from typing import BinaryIO
+from collections.abc import Mapping
+from typing import BinaryIO, ClassVar
 
-from ..db import (
+from ..model import (
+    MAX_DIRECTION,
     MAX_DIRECTION_TYPE,
+    MAX_LATITUDE,
+    MAX_LONGITUDE,
     MIN_DIRECTION_TYPE,
-    CameraFlags,
     CameraRecord,
     CameraType,
     DirectionType,
     ReaderStats,
     ReadResult,
+    SourceFormatError,
 )
 from ..rows import (
-    MAX_LATITUDE,
-    MAX_LONGITUDE,
     RowError,
     check_range,
+    check_unknown_types,
+    decode_text,
     map_camera_type,
     optional_integer,
     parse_coordinate,
     parse_integer,
+    radarless_flags,
 )
 
 
-class IGoFormatError(ValueError):
+class IGoFormatError(SourceFormatError):
     pass
 
 
 class _IGoCSVReader:
     """iGo and iGoExt share one CSV layout and differ only in TYPE codes."""
 
-    FORMAT_NAME: str
-    TYPE_MAPPING: dict[int, CameraType]
+    FORMAT_NAME: ClassVar[str]
+    TYPE_MAPPING: ClassVar[Mapping[int, CameraType]]
     # Source types of radarless complexes, marked with CameraFlags.RADARLESS.
-    RADARLESS_TYPES: frozenset[int]
+    RADARLESS_TYPES: ClassVar[frozenset[int]]
     REQUIRED_COLUMNS = (
         "IDX",
         "X",
@@ -45,10 +50,9 @@ class _IGoCSVReader:
         "DIRECTION",
     )
     def read(self, source: BinaryIO) -> ReadResult:
-        try:
-            text = source.read().decode("utf-8-sig")
-        except UnicodeDecodeError as error:
-            raise IGoFormatError("iGo input must be UTF-8 text") from error
+        text = decode_text(
+            source, "utf-8-sig", IGoFormatError, "iGo input must be UTF-8 text"
+        )
         rows = csv.DictReader(io.StringIO(text, newline=""))
         records = []
         stats = ReaderStats()
@@ -63,12 +67,13 @@ class _IGoCSVReader:
                     stats.skip(line_number, str(error))
         except csv.Error as error:
             raise IGoFormatError(f"invalid CSV: {error}") from error
-        if stats.fallback * 2 > len(records):
-            raise IGoFormatError(
-                f"{stats.fallback} of {len(records)} TYPE values are unknown "
-                f"for {self.FORMAT_NAME}; the file is likely in the other "
-                "format (iGo or iGoExt)"
-            )
+        check_unknown_types(
+            stats,
+            len(records),
+            self.FORMAT_NAME,
+            "the other format (iGo or iGoExt)",
+            IGoFormatError,
+        )
         return ReadResult(tuple(records), stats)
 
     def _record(
@@ -91,7 +96,7 @@ class _IGoCSVReader:
         check_range(
             direction_type, "DIRTYPE", MIN_DIRECTION_TYPE, MAX_DIRECTION_TYPE
         )
-        check_range(direction, "DIRECTION", 0, 359)
+        check_range(direction, "DIRECTION", 0, MAX_DIRECTION)
         return CameraRecord(
             camera_type=map_camera_type(
                 self.TYPE_MAPPING, camera_type_value, "TYPE", line_number, stats
@@ -101,11 +106,7 @@ class _IGoCSVReader:
             direction=direction,
             direction_type=DirectionType(direction_type),
             speed=speed,
-            flags=(
-                CameraFlags.RADARLESS
-                if camera_type_value in self.RADARLESS_TYPES
-                else CameraFlags(0)
-            ),
+            flags=radarless_flags(camera_type_value, self.RADARLESS_TYPES),
         )
 
     def _optional_integer(
@@ -144,7 +145,7 @@ class IGoReader(_IGoCSVReader):
     """iGo: five generic classes."""
 
     FORMAT_NAME = "iGo"
-    TYPE_MAPPING = {
+    TYPE_MAPPING: ClassVar[Mapping[int, CameraType]] = {
         1: CameraType.STATIONARY_RADAR,
         3: CameraType.STRELKA,
         4: CameraType.STATIONARY_RADAR,
@@ -157,7 +158,7 @@ class IGoExtReader(_IGoCSVReader):
     """iGoExt: detailed types, e.g. police posts are separate."""
 
     FORMAT_NAME = "iGoExt"
-    TYPE_MAPPING = {
+    TYPE_MAPPING: ClassVar[Mapping[int, CameraType]] = {
         192: CameraType.STATIONARY_RADAR,
         68: CameraType.STRELKA,
         197: CameraType.STRELKA,

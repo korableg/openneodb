@@ -1,9 +1,15 @@
+"""Domain of the converter; adapters depend on it, never the other way round."""
 from dataclasses import dataclass, field
 from enum import IntEnum, IntFlag
+from typing import BinaryIO, Protocol
+
+
+class SourceFormatError(ValueError):
+    """The whole input of a reader is invalid."""
 
 
 class CameraType(IntEnum):
-    """Object types recognised by RevM60; see README for the full table."""
+    """Object types recognised by RevM60; see db/README for the full table."""
 
     STRELKA = 0x01
     AVERAGE_SPEED_SECTION = 0x04
@@ -30,8 +36,16 @@ class CameraFlags(IntFlag):
     CIRCULAR = 0x20
 
 
+# Coordinates are stored as floor(degrees * COORDINATE_SCALE).
+COORDINATE_SCALE = 10_000
+# Degrees; databases cover the northern and eastern hemispheres only.
+MAX_LATITUDE = 90
+MAX_LONGITUDE = 180
+MAX_DIRECTION = 359
 MIN_DIRECTION_TYPE = int(min(DirectionType))
 MAX_DIRECTION_TYPE = int(max(DirectionType))
+# Tolerances above this make RevM60 fall back to 20 degrees.
+MAX_TOLERANCE = 45
 
 FALLBACK_CAMERA_TYPE = CameraType.STATIONARY_RADAR
 # Alert distance byte is in decametres. RevM60 reads 0 or >200 as 500 m and
@@ -53,6 +67,36 @@ class CameraRecord:
     flags: int = 0
     tolerance: int = 0
     distance: int = 0
+
+
+def record_error(record: CameraRecord) -> str | None:
+    """Why the record cannot be stored in a database, None if it can."""
+    latitude = MAX_LATITUDE * COORDINATE_SCALE
+    longitude = MAX_LONGITUDE * COORDINATE_SCALE
+    fields = (
+        ("camera_type", record.camera_type, 0, 0xFF),
+        ("latitude", record.latitude, 0, latitude),
+        ("longitude", record.longitude, 0, longitude),
+        ("direction", record.direction, 0, MAX_DIRECTION),
+        (
+            "direction_type",
+            record.direction_type,
+            MIN_DIRECTION_TYPE,
+            MAX_DIRECTION_TYPE,
+        ),
+        ("speed", record.speed, 0, 0xFF),
+        ("latitude2", record.latitude2, 0, latitude),
+        ("longitude2", record.longitude2, 0, longitude),
+        ("flags", record.flags, 0, 0xFF),
+        ("tolerance", record.tolerance, 0, 0xFF),
+        ("distance", record.distance, 0, 0xFF),
+    )
+    for name, value, minimum, maximum in fields:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return f"{name} must be an integer"
+        if not minimum <= value <= maximum:
+            return f"{name}={value} is outside {minimum}..{maximum}"
+    return None
 
 
 @dataclass
@@ -78,3 +122,9 @@ class ReaderStats:
 class ReadResult:
     records: tuple[CameraRecord, ...]
     stats: ReaderStats
+    # DDMMYY of the source database, if the format carries one.
+    date: str | None = None
+
+
+class Reader(Protocol):
+    def read(self, source: BinaryIO) -> ReadResult: ...

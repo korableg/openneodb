@@ -4,6 +4,12 @@ import zipfile
 
 from openneodb.cityguide import CityGuideFormatError, CityGuideReader
 from openneodb.cityguide51 import CityGuide51FormatError, CityGuide51Reader
+from openneodb.db import (
+    CameraRecord,
+    NeolineDBError,
+    NeolineDBReader,
+    NeolineDBWriter,
+)
 from openneodb.igo import IGoExtReader, IGoFormatError, IGoReader
 from openneodb.speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
 from openneodb.strelka import StrelkaFormatError, StrelkaReader
@@ -13,6 +19,60 @@ CITYGUIDE_HEADER = "2|Radars|1251\r\n"
 CITYGUIDE51_HEADER = "1|> Камеры Гибдд|1251|CityPlan01:24|65|1001\r\n"
 STRELKA_HEADER = "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION // OpenSpeedcam 15-12-2026 13:15\n"
 STRELKA_MASK = "0" * 52
+HEADER_SIZE = NeolineDBWriter.HEADER_SIZE
+NORTH = CameraRecord(0x04, 900000, 1800000, 359, 2, 90, 599000, 299000, 0x22, 5, 50)
+SOUTH = CameraRecord(0x06, 557558, 376173, 90, 1, 60)
+
+
+def database(records=(NORTH, SOUTH), date: str = "270926") -> bytes:
+    return NeolineDBWriter(date=date).build(records)
+
+
+def patched(offset: int, value: bytes) -> bytes:
+    data = bytearray(database())
+    data[offset : offset + len(value)] = value
+    return bytes(data)
+
+
+def patched_record(index: int, offset: int, value: bytes, data: bytes) -> bytes:
+    result = bytearray(data)
+    for position, byte in enumerate(value, start=offset):
+        address = HEADER_SIZE + index * NeolineDBWriter.RECORD_SIZE + position
+        result[address] = byte ^ NeolineDBWriter.XOR_KEY[position]
+    return bytes(result)
+
+
+def invalid_databases() -> dict[str, tuple[bytes, str]]:
+    too_many = NeolineDBWriter.MAX_RECORDS + 1
+    return {
+        "bad magic": (patched(0, b"X"), "magic"),
+        "short header": (database()[: HEADER_SIZE - 1], "truncated"),
+        "no records": (
+            patched(0x430, bytes(4))[:HEADER_SIZE],
+            "no records",
+        ),
+        "over 3 MiB": (patched(0x430, too_many.to_bytes(4, "little")), "exceeds"),
+        "truncated record": (database()[:-1], "file size"),
+        "trailing byte": (database() + b"\x00", "file size"),
+        "wrong count": (patched(0x430, (3).to_bytes(4, "little")), "file size"),
+        "wrong length": (patched(0x107, bytes(4)), "payload length"),
+        "impossible date": (patched(0x410, b"320126"), "date"),
+        "non-digit date": (patched(0x410, b"\xff" * 6), "date"),
+        **{
+            name: (
+                patched_record(1, offset, value, database()),
+                f"1 of 2 records.*record 2: {name}=",
+            )
+            for name, offset, value in (
+                ("latitude", 1, (900001).to_bytes(4, "big")),
+                ("longitude", 5, (1800001).to_bytes(4, "big")),
+                ("direction", 9, (360).to_bytes(2, "big")),
+                ("direction_type", 11, b"\x03"),
+                ("latitude2", 13, (900001).to_bytes(4, "big")),
+                ("longitude2", 17, (1800001).to_bytes(4, "big")),
+            )
+        },
+    }
 
 
 def speedcamonline_zip(
@@ -60,10 +120,10 @@ class IGoReaderTest(unittest.TestCase):
 
     def test_rejects_igoext_file(self) -> None:
         source = (
-            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
-            "1,37.1,55.1,192,60,1,90\n"
-            "2,37.2,55.2,68,60,1,90\n"
-        ).encode()
+            b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
+            b"1,37.1,55.1,192,60,1,90\n"
+            b"2,37.2,55.2,68,60,1,90\n"
+        )
 
         with self.assertRaisesRegex(IGoFormatError, "2 of 2 TYPE values"):
             IGoReader().read(io.BytesIO(source))
@@ -97,10 +157,10 @@ class IGoExtReaderTest(unittest.TestCase):
 
     def test_maps_secondary_types(self) -> None:
         source = (
-            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
-            "1,37.1,55.1,193,60,1,90\n"
-            "2,37.2,55.2,197,60,1,90\n"
-        ).encode()
+            b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
+            b"1,37.1,55.1,193,60,1,90\n"
+            b"2,37.2,55.2,197,60,1,90\n"
+        )
 
         result = IGoExtReader().read(io.BytesIO(source))
 
@@ -112,9 +172,9 @@ class IGoExtReaderTest(unittest.TestCase):
 
     def test_missing_optional_values_use_safe_defaults(self) -> None:
         source = (
-            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
-            "1,37.1,55.1,192,,,\n"
-        ).encode()
+            b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
+            b"1,37.1,55.1,192,,,\n"
+        )
 
         result = IGoExtReader().read(io.BytesIO(source))
 
@@ -126,10 +186,10 @@ class IGoExtReaderTest(unittest.TestCase):
 
     def test_rejects_igo_file(self) -> None:
         source = (
-            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
-            "1,37.1,55.1,1,60,1,90\n"
-            "2,37.2,55.2,3,60,1,90\n"
-        ).encode()
+            b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
+            b"1,37.1,55.1,1,60,1,90\n"
+            b"2,37.2,55.2,3,60,1,90\n"
+        )
 
         with self.assertRaisesRegex(IGoFormatError, "unknown for iGoExt"):
             IGoExtReader().read(io.BytesIO(source))
@@ -145,14 +205,14 @@ class IGoExtReaderTest(unittest.TestCase):
 
     def test_skips_invalid_rows_with_warnings(self) -> None:
         source = (
-            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
-            "1,37.1,55.1,192,300,1,90\n"
-            "2,-37.1,55.1,192,60,1,90\n"
-            "3,555.1,95.1,192,60,1,90\n"
-            "4,37.1,55.1,192,60,1,90,extra\n"
-            "5,37.1,55.1,abc,60,1,90\n"
-            "6,37.1,55.1,192,60,1,90\n"
-        ).encode()
+            b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n"
+            b"1,37.1,55.1,192,300,1,90\n"
+            b"2,-37.1,55.1,192,60,1,90\n"
+            b"3,555.1,95.1,192,60,1,90\n"
+            b"4,37.1,55.1,192,60,1,90,extra\n"
+            b"5,37.1,55.1,abc,60,1,90\n"
+            b"6,37.1,55.1,192,60,1,90\n"
+        )
 
         result = IGoExtReader().read(io.BytesIO(source))
 
@@ -549,9 +609,8 @@ class CityGuide51ReaderTest(unittest.TestCase):
 
     def test_rejects_invalid_input(self) -> None:
         for source in (b"", b"2|Radars|1251\r\n", b"1|Radars|65001\r\n", b"\x98"):
-            with self.subTest(source=source):
-                with self.assertRaises(CityGuide51FormatError):
-                    CityGuide51Reader().read(io.BytesIO(source))
+            with self.subTest(source=source), self.assertRaises(CityGuide51FormatError):
+                CityGuide51Reader().read(io.BytesIO(source))
 
 
 class SpeedCamOnlineReaderTest(unittest.TestCase):
@@ -594,8 +653,10 @@ class SpeedCamOnlineReaderTest(unittest.TestCase):
         self.assertEqual(
             result.stats.warning_messages,
             [
-                "1 cameras of igoext.txt not found in cityguide.bkm, "
-                "using the firmware default alert distance"
+                (
+                    "1 cameras of igoext.txt not found in cityguide.bkm, "
+                    "using the firmware default alert distance"
+                )
             ],
         )
 
@@ -933,9 +994,52 @@ class StrelkaReaderTest(unittest.TestCase):
             ("igo", b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION,DISTANCE,ANGLE\n"),
             ("encoding", STRELKA_HEADER.encode() + b"1,37.1,55.1,1,60,1,90 // \x98\n"),
         ):
-            with self.subTest(name=name):
-                with self.assertRaises(StrelkaFormatError):
-                    StrelkaReader().read(io.BytesIO(data))
+            with self.subTest(name=name), self.assertRaises(StrelkaFormatError):
+                StrelkaReader().read(io.BytesIO(data))
+
+
+class NeolineDBReaderTest(unittest.TestCase):
+    def test_round_trip_keeps_duplicates(self) -> None:
+        records = (NORTH, NORTH, SOUTH, SOUTH, SOUTH)
+        source = database(records)
+
+        result = NeolineDBReader().read(io.BytesIO(source))
+
+        self.assertEqual(result.records, records)
+        self.assertEqual(result.date, "270926")
+        self.assertEqual((result.stats.read, result.stats.skipped), (5, 0))
+        self.assertEqual(database(result.records, result.date), source)
+
+    def test_keeps_source_order(self) -> None:
+        records = database((SOUTH,))[HEADER_SIZE:] + database((NORTH,))[HEADER_SIZE:]
+        source = database((SOUTH,) * 2)[:HEADER_SIZE] + records
+
+        result = NeolineDBReader().read(io.BytesIO(source))
+
+        self.assertEqual(result.records, (SOUTH, NORTH))
+
+    def test_ignores_build_version_and_name(self) -> None:
+        source = bytearray(database(date="010226"))
+        source[0x200:0x400] = bytes(0x200)
+        source[0x420:0x427] = bytes(range(7))
+
+        result = NeolineDBReader().read(io.BytesIO(source))
+
+        self.assertEqual(
+            database(result.records, result.date), database(date="010226")
+        )
+
+    def test_rejects_invalid_databases(self) -> None:
+        for name, (data, message) in invalid_databases().items():
+            with self.subTest(case=name), self.assertRaisesRegex(NeolineDBError, message):
+                NeolineDBReader().read(io.BytesIO(data))
+
+    def test_counts_all_invalid_records(self) -> None:
+        data = patched_record(0, 11, b"\x03", database())
+        data = patched_record(1, 11, b"\x03", data)
+
+        with self.assertRaisesRegex(NeolineDBError, "2 of 2.*record 1:"):
+            NeolineDBReader().read(io.BytesIO(data))
 
 
 if __name__ == "__main__":

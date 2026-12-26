@@ -2,21 +2,28 @@ import io
 import zipfile
 import zlib
 from collections import defaultdict, deque
+from collections.abc import Callable, Hashable, Iterable
 from dataclasses import replace
 from pathlib import PurePosixPath
-from typing import BinaryIO, Callable, Hashable, Iterable, TypeVar
+from typing import BinaryIO, TypeVar
 
-from ..cityguide import CityGuideFormatError, CityGuideReader
-from ..cityguide51 import CityGuide51FormatError, CityGuide51Reader
-from ..db import CameraRecord, ReaderStats, ReadResult
-from ..igo import IGoExtReader, IGoFormatError
+from ..cityguide import CityGuideReader
+from ..cityguide51 import CityGuide51Reader
+from ..igo import IGoExtReader
+from ..model import (
+    COORDINATE_SCALE,
+    CameraRecord,
+    ReaderStats,
+    ReadResult,
+    SourceFormatError,
+)
 
 Cell = tuple[int, int]
 Key = TypeVar("Key", bound=Hashable)
 Value = TypeVar("Value")
 
 
-class SpeedCamOnlineFormatError(ValueError):
+class SpeedCamOnlineFormatError(SourceFormatError):
     pass
 
 
@@ -170,11 +177,7 @@ class SpeedCamOnlineReader:
         name, data = member
         try:
             result = read(io.BytesIO(data))
-        except (
-            CityGuideFormatError,
-            CityGuide51FormatError,
-            IGoFormatError,
-        ) as error:
+        except SourceFormatError as error:
             raise SpeedCamOnlineFormatError(f"{name}: {error}") from error
         stats.read += result.stats.read
         stats.skipped += result.stats.skipped
@@ -191,4 +194,6 @@ class SpeedCamOnlineReader:
 
     @staticmethod
     def _place(record: CameraRecord) -> str:
-        return f"{record.latitude / 10000:.4f}/{record.longitude / 10000:.4f}"
+        latitude = record.latitude / COORDINATE_SCALE
+        longitude = record.longitude / COORDINATE_SCALE
+        return f"{latitude:.4f}/{longitude:.4f}"

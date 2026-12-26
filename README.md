@@ -2,11 +2,15 @@
 
 Конвертер баз камер CityGuide, iGo, iGoExt, speedcamonline.ru и OpenSpeedcam
 (формат «Стрелка») в бинарную базу для видеорегистратора Neoline X-COP 9000c.
+Готовую базу Neoline другого регистратора тоже можно перенести на 9000c.
 
 ## Структура
 
 Пакет `openneodb`:
 
+- `openneodb.model` — домен: `CameraRecord`, типы и пределы, проверка записи,
+  `ReadResult`, порт `Reader` и базовая ошибка `SourceFormatError`; не зависит
+  от остальных модулей;
 - [`openneodb.cityguide`](openneodb/cityguide/README.md) — чтение CityGuide
   Speedcam v2 (`.bkm`);
 - [`openneodb.cityguide51`](openneodb/cityguide51/README.md) — чтение списка
@@ -19,9 +23,9 @@
   экспортов speedcamonline.ru iGoExt, CityGuide 5.1 и CityGuide BKM из ZIP;
 - [`openneodb.strelka`](openneodb/strelka/README.md) — чтение выгрузки
   OpenSpeedcam в формате «Стрелка» (`.txt`);
-- [`openneodb.db`](openneodb/db/README.md) — формирование базы Neoline
+- [`openneodb.db`](openneodb/db/README.md) — чтение и формирование базы Neoline
   (`*_Baza_GPS.db`);
-- `openneodb.rows` — общий разбор значений строк для readers;
+- `openneodb.rows` — общий разбор файлов и значений строк для readers;
 - `openneodb.cli` — командная строка `neodb`, связывающая reader выбранного
   формата с writer Neoline.
 
@@ -48,6 +52,8 @@ neodb cityguide [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 neodb speedcamonline [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 # генерация из выгрузки OpenSpeedcam в формате «Стрелка»
 neodb strelka [-i INPUT] [-o OUTPUT] [--date DDMMYY]
+# перенос готовой базы Neoline; дата остаётся исходной
+neodb neoline [-i INPUT] [-o OUTPUT] [--min-records N]
 # справка и версия
 neodb --help
 neodb --version
@@ -74,6 +80,15 @@ cat speedcamonline.zip | neodb speedcamonline -o X-COP_9000c_Baza_GPS.db
 
 ```bash
 neodb strelka -i Strelka.txt -o X-COP_9000c_Baza_GPS.db
+```
+
+Базу другого регистратора Neoline, например X-COP R750, скачивают
+самостоятельно из своего личного кабинета Neoline — openneodb её не
+распространяет. `neodb neoline` проверяет её и пересобирает, сохраняя записи и
+дату:
+
+```bash
+neodb neoline -i X-COP_R750_Baza_GPS.db -o X-COP_9000c_Baza_GPS.db
 ```
 
 ## Ежедневная база России
@@ -111,16 +126,20 @@ with open("X-COP_9000c_Baza_GPS.db", "wb") as target:
 ```
 
 - `IGoReader`, `IGoExtReader`, `CityGuideReader`, `CityGuide51Reader`,
-  `SpeedCamOnlineReader` и `StrelkaReader` через `.read(source)` принимают
-  бинарный поток (у `SpeedCamOnlineReader` — ZIP) и возвращают `ReadResult`: кортеж
-  `records` и статистику `stats` (`read`, `skipped`, `fallback`,
-  `warning_messages`). Библиотека ничего не печатает и не пишет в лог.
+  `SpeedCamOnlineReader`, `StrelkaReader` и `NeolineDBReader` через
+  `.read(source)` принимают бинарный поток (у `SpeedCamOnlineReader` — ZIP)
+  и возвращают `ReadResult`: кортеж `records`, статистику `stats` (`read`,
+  `skipped`, `fallback`, `warning_messages`) и `date` — дату исходной базы
+  `DDMMYY` у `NeolineDBReader`, у остальных `None`. Библиотека ничего не
+  печатает и не пишет в лог.
 - `NeolineDBWriter(date).build(records)` принимает любые `CameraRecord`
   и возвращает готовую базу как `bytes`; дата — строка `DDMMYY`.
 - Ошибки: `IGoFormatError`, `CityGuideFormatError`, `CityGuide51FormatError`,
-  `SpeedCamOnlineFormatError`, `StrelkaFormatError` (весь входной файл или
-  архив некорректен) и `NeolineDBError` (неверная дата, запись вне
-  диапазона, превышен размер базы). Все наследуют `ValueError`.
+  `SpeedCamOnlineFormatError`, `StrelkaFormatError`
+  (весь входной файл или архив некорректен;
+  общий базовый класс — `SourceFormatError`) и `NeolineDBError` (неверная дата, нет записей,
+  запись вне диапазона, превышен размер базы, некорректная исходная база
+  Neoline). Все наследуют `ValueError`.
 - Пакет содержит аннотации типов (`py.typed`), версия — `openneodb.__version__`.
 
 ### `CameraRecord`

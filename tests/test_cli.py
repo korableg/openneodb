@@ -4,8 +4,11 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import redirect_stderr
 from pathlib import Path
 
+from openneodb.cli import main
+from openneodb.db import CameraRecord, NeolineDBWriter
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = [sys.executable, "-m", "openneodb"]
@@ -25,6 +28,15 @@ SPEEDCAMONLINE_MEMBERS = {
 }
 
 
+def database(date: str = "270926") -> bytes:
+    return NeolineDBWriter(date=date).build(
+        [
+            CameraRecord(0x06, 600000, 300000, 90, 1, 60),
+            CameraRecord(0x06, 557558, 376173, 90, 1, 60),
+        ]
+    )
+
+
 def zip_bytes(members: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -36,9 +48,9 @@ def zip_bytes(members: dict[str, bytes]) -> bytes:
 class CLITest(unittest.TestCase):
     def test_file_input_and_output(self) -> None:
         source = (
-            "IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\r\n"
-            "1,37.1,55.1,192,60,1,90\r\n"
-        ).encode()
+            b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\r\n"
+            b"1,37.1,55.1,192,60,1,90\r\n"
+        )
         with tempfile.TemporaryDirectory() as directory:
             input_path = Path(directory) / "source.txt"
             output_path = Path(directory) / "result.db"
@@ -174,10 +186,10 @@ class CLITest(unittest.TestCase):
 
     def test_only_speedcamonline_accepts_zip(self) -> None:
         source = zip_bytes(SPEEDCAMONLINE_MEMBERS)
-        for name in ("igo", "igoext", "cityguide", "strelka"):
+        for name in ("igo", "igoext", "cityguide", "neoline", "strelka"):
             with self.subTest(format=name):
                 process = subprocess.run(
-                    [*CLI, name, "--date", "270926"],
+                    [*CLI, name],
                     cwd=ROOT,
                     input=source,
                     capture_output=True,
@@ -243,6 +255,23 @@ class CLITest(unittest.TestCase):
             self.assertIn(b"invalid Strelka header", process.stderr)
             self.assertEqual(output_path.read_bytes(), b"old")
 
+    def test_empty_result_does_not_touch_output(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "result.db"
+            output_path.write_bytes(b"old")
+
+            process = subprocess.run(
+                [*CLI, "igoext", "-o", str(output_path)],
+                cwd=ROOT,
+                input=b"IDX,X,Y,TYPE,SPEED,DIRTYPE,DIRECTION\n",
+                capture_output=True,
+                check=False,
+            )
+
+            self.assertEqual(process.returncode, 1)
+            self.assertIn(b"no records", process.stderr)
+            self.assertEqual(output_path.read_bytes(), b"old")
+
     def test_help_is_written_to_stderr(self) -> None:
         process = subprocess.run(
             [*CLI, "--help"],
@@ -267,6 +296,73 @@ class CLITest(unittest.TestCase):
 
         self.assertEqual(process.returncode, 0, process.stderr.decode())
         self.assertEqual(process.stdout.decode().strip(), f"neodb {__version__}")
+
+
+class NeolineCLITest(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.input = Path(directory.name) / "source.db"
+        self.output = Path(directory.name) / "result.db"
+        self.output.write_bytes(b"old")
+
+    def run_command(self, data: bytes, *arguments: str) -> int:
+        self.input.write_bytes(data)
+        return main(
+            ["neoline", "-i", str(self.input), "-o", str(self.output)]
+            + list(arguments)
+        )
+
+    def test_invalid_database_does_not_touch_output(self) -> None:
+        cases = {
+            "not a database": b"text",
+            "truncated": database()[:-1],
+            "bad record": database()[:-24] + bytes(24),
+        }
+        for name, data in cases.items():
+            with self.subTest(case=name):
+                with self.assertLogs("neodb", "ERROR"):
+                    self.assertEqual(self.run_command(data), 1)
+                self.assertEqual(self.output.read_bytes(), b"old")
+
+    def test_min_records(self) -> None:
+        with self.assertLogs("neodb", "ERROR") as logs:
+            self.assertEqual(self.run_command(database(), "--min-records", "3"), 1)
+        self.assertIn("2 records, expected at least 3", logs.output[0])
+        self.assertEqual(self.output.read_bytes(), b"old")
+
+        with self.assertLogs("neodb", "INFO") as logs:
+            self.assertEqual(self.run_command(database(), "--min-records", "2"), 0)
+        self.assertIn("2 records", logs.output[0])
+        self.assertIn("database date 270926", logs.output[1])
+        self.assertEqual(self.output.read_bytes(), database())
+
+    def test_min_records_must_be_non_negative_integer(self) -> None:
+        for value in ("-1", "1.5", "many"):
+            with self.subTest(value=value):
+                errors = io.StringIO()
+                with redirect_stderr(errors), self.assertRaises(SystemExit) as exit_:
+                    self.run_command(database(), "--min-records", value)
+                self.assertEqual(exit_.exception.code, 2)
+                self.assertIn("non-negative integer", errors.getvalue())
+                self.assertEqual(self.output.read_bytes(), b"old")
+
+    def test_date_cannot_be_overridden(self) -> None:
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_command(database(), "--date", "151226")
+        self.assertEqual(self.output.read_bytes(), b"old")
+
+    def test_stdin_stdout(self) -> None:
+        process = subprocess.run(
+            [*CLI, "neoline"],
+            cwd=ROOT,
+            input=database(),
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(process.returncode, 0, process.stderr.decode())
+        self.assertEqual(process.stdout, database())
 
 
 if __name__ == "__main__":

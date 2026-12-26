@@ -4,29 +4,28 @@ import logging
 import os
 import sys
 import tempfile
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import BinaryIO, Callable, Protocol, Sequence
+from typing import BinaryIO
 
 from . import __version__
-from .cityguide import CityGuideFormatError, CityGuideReader
-from .db import NeolineDBError, NeolineDBWriter, ReadResult
-from .igo import IGoExtReader, IGoFormatError, IGoReader
-from .speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
-from .strelka import StrelkaFormatError, StrelkaReader
+from .cityguide import CityGuideReader
+from .db import NeolineDBError, NeolineDBReader, NeolineDBWriter
+from .igo import IGoExtReader, IGoReader
+from .model import Reader, ReadResult, SourceFormatError
+from .speedcamonline import SpeedCamOnlineReader
+from .strelka import StrelkaReader
 
 
-class Reader(Protocol):
-    def read(self, source: BinaryIO) -> ReadResult: ...
-
-
-class InputFormatError(ValueError):
+class InputFormatError(SourceFormatError):
     pass
 
 
 READERS: dict[str, tuple[Callable[[], Reader], str]] = {
     "igo": (IGoReader, "read an iGo speed-camera CSV"),
     "igoext": (IGoExtReader, "read an iGoExt speed-camera CSV"),
+    "neoline": (NeolineDBReader, "read a ready Neoline DB, keeping its date"),
     "cityguide": (CityGuideReader, "read a CityGuide Speedcam v2 BKM export"),
     "speedcamonline": (
         SpeedCamOnlineReader,
@@ -35,6 +34,8 @@ READERS: dict[str, tuple[Callable[[], Reader], str]] = {
     "strelka": (StrelkaReader, "read an OpenSpeedcam export in Strelka format"),
 }
 ZIP_FORMATS = frozenset({"speedcamonline"})
+# Their database date comes from the input, so there is no --date.
+SOURCE_DATE_FORMATS = frozenset({"neoline"})
 # Local file header and the end record of an empty archive.
 ZIP_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06")
 
@@ -44,12 +45,24 @@ class StderrArgumentParser(argparse.ArgumentParser):
         super().print_help(file or sys.stderr)
 
 
+def non_negative_integer(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        number = -1
+    if number < 0:
+        raise argparse.ArgumentTypeError(
+            f"expected a non-negative integer, got {value!r}"
+        )
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = StderrArgumentParser(
         prog="neodb",
         description=(
-            "Convert CityGuide, iGo, iGoExt, speedcamonline.ru or OpenSpeedcam "
-            "Strelka speed-camera data to Neoline DB"
+            "Convert CityGuide, iGo, iGoExt, speedcamonline.ru, OpenSpeedcam "
+            "Strelka or Neoline DB speed-camera data to Neoline DB"
         ),
     )
     parser.add_argument(
@@ -64,9 +77,22 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "-o", "--output", metavar="PATH", help="output DB; default: stdout"
         )
-        command.add_argument(
-            "--date", metavar="DDMMYY", help="database date; default: local date"
-        )
+        if name in SOURCE_DATE_FORMATS:
+            command.add_argument(
+                "--min-records",
+                type=non_negative_integer,
+                default=0,
+                metavar="N",
+                help="fail if the database has fewer records",
+            )
+            command.set_defaults(date=None)
+        else:
+            command.add_argument(
+                "--date",
+                metavar="DDMMYY",
+                help="database date; default: local date",
+            )
+            command.set_defaults(min_records=0)
     return parser
 
 
@@ -111,13 +137,22 @@ def _new_file_mode() -> int:
 
 
 def run(args: argparse.Namespace, logger: logging.Logger) -> None:
-    writer = NeolineDBWriter(date=args.date or datetime.now().strftime("%d%m%y"))
+    # An invalid --date fails before the input is read.
+    writer = NeolineDBWriter(date=args.date) if args.date else None
     reader_factory, _ = READERS[args.format]
     result = read_source(args.input, reader_factory(), args.format in ZIP_FORMATS)
-    data = writer.build(result.records)
-    write_database(args.output, data)
+    if len(result.records) < args.min_records:
+        raise InputFormatError(
+            f"database has {len(result.records)} records, "
+            f"expected at least {args.min_records}"
+        )
+    if writer is None:
+        date = result.date or datetime.now().strftime("%d%m%y")
+        writer = NeolineDBWriter(date=date)
     for message in result.stats.warning_messages:
         logger.warning(message)
+    data = writer.build(result.records)
+    write_database(args.output, data)
     destination = args.output or "stdout"
     logger.info(
         "%s: %d records, %d input rows, %d skipped, %d fallback, "
@@ -130,6 +165,8 @@ def run(args: argparse.Namespace, logger: logging.Logger) -> None:
         result.stats.warnings,
         len(data),
     )
+    if result.date is not None:
+        logger.info("%s: database date %s", destination, result.date)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -144,15 +181,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         os.dup2(devnull, sys.stdout.fileno())
         logger.error("output pipe closed")
         return 1
-    except (
-        CityGuideFormatError,
-        IGoFormatError,
-        InputFormatError,
-        NeolineDBError,
-        OSError,
-        SpeedCamOnlineFormatError,
-        StrelkaFormatError,
-    ) as error:
+    except (NeolineDBError, OSError, SourceFormatError) as error:
         logger.error("%s", error)
         return 1
     return 0
