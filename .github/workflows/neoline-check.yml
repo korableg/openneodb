@@ -1,0 +1,72 @@
+name: 9000c database check
+
+# This check keeps both files on the runner.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/neoline-check.yml
+      - .github/scripts/fetch_database.py
+      - openneodb/db/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neoline-database-check
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Download and convert database
+    # Forks have no access to the secrets.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install converter
+        run: python -m pip install .
+      - name: Download source database
+        env:
+          GPS_DATABASE_SOURCE: ${{ secrets.GPS_DATABASE_SOURCE }}
+          SOURCE_LOGIN: ${{ secrets.NEOLINE_LOGIN }}
+          SOURCE_PASS: ${{ secrets.NEOLINE_PASS }}
+        run: python .github/scripts/fetch_database.py "$RUNNER_TEMP/input.db"
+      - name: Convert database
+        run: |
+          neodb neoline --min-records 80000 \
+            -i "$RUNNER_TEMP/input.db" \
+            -o "$RUNNER_TEMP/X-COP_9000c_Baza_GPS.db"
+      - name: Check the result
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime
+          from pathlib import Path
+
+          from openneodb import NeolineDBReader
+
+          database = Path(os.environ["RUNNER_TEMP"], "X-COP_9000c_Baza_GPS.db")
+          with database.open("rb") as source:
+              result = NeolineDBReader().read(source)
+          date = datetime.strptime(result.date, "%d%m%y").date()
+          summary = (
+              f"{len(result.records)} records, date {date}, "
+              f"{database.stat().st_size} bytes"
+          )
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as target:
+              print(summary, file=target)
+          PY

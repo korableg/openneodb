@@ -9,11 +9,13 @@ from .db import (
     CameraType,
     DirectionType,
     NeolineDBError,
+    NeolineDBReader,
     NeolineDBWriter,
     ReaderStats,
     ReadResult,
 )
 from .igo import IGoExtReader, IGoFormatError, IGoReader
+from .model import Reader, SourceFormatError
 from .speedcamonline import SpeedCamOnlineFormatError, SpeedCamOnlineReader
 from .strelka import StrelkaFormatError, StrelkaReader
 
@@ -30,18 +32,21 @@ __all__ = (
     "CameraFlags",
     "CameraRecord",
     "CameraType",
-    "DirectionType",
     "CityGuide51FormatError",
     "CityGuide51Reader",
     "CityGuideFormatError",
     "CityGuideReader",
+    "DirectionType",
     "IGoExtReader",
     "IGoFormatError",
     "IGoReader",
     "NeolineDBError",
+    "NeolineDBReader",
     "NeolineDBWriter",
-    "ReaderStats",
     "ReadResult",
+    "Reader",
+    "ReaderStats",
+    "SourceFormatError",
     "SpeedCamOnlineFormatError",
     "SpeedCamOnlineReader",
     "StrelkaFormatError",

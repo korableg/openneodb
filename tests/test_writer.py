@@ -1,5 +1,6 @@
 import struct
 import unittest
+from dataclasses import replace
 
 from openneodb.db import CameraRecord, NeolineDBError, NeolineDBWriter
 
@@ -54,6 +55,28 @@ class NeolineDBWriterTest(unittest.TestCase):
         record = CameraRecord(0x06, 500000, 300000, 360, 1, 60)
         with self.assertRaises(NeolineDBError):
             NeolineDBWriter("270926").build((record,))
+
+    def test_rejects_values_outside_domain_limits(self) -> None:
+        valid = CameraRecord(0x06, 900000, 1800000, 359, 2, 60, 900000, 1800000)
+        NeolineDBWriter("270926").build((valid,))
+        for name, value in (
+            ("latitude", 900001),
+            ("longitude", 1800001),
+            ("latitude2", 900001),
+            ("longitude2", 1800001),
+            ("latitude", -1),
+            ("speed", 256),
+            ("speed", True),
+            ("camera_type", 6.0),
+        ):
+            with self.subTest(field=name, value=value):
+                record = replace(valid, **{name: value})
+                with self.assertRaisesRegex(NeolineDBError, f"record 0 {name}"):
+                    NeolineDBWriter("270926").build((record,))
+
+    def test_rejects_empty_database(self) -> None:
+        with self.assertRaisesRegex(NeolineDBError, "no records"):
+            NeolineDBWriter("270926").build(())
 
     def test_rejects_record_count_above_device_limit(self) -> None:
         record = CameraRecord(0x06, 500000, 300000, 10, 1, 60)

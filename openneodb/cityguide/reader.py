@@ -1,66 +1,62 @@
-from typing import BinaryIO
+from collections.abc import Mapping
+from typing import BinaryIO, ClassVar
 
-from ..db import (
-    CameraFlags,
+from ..model import (
+    MAX_DIRECTION,
+    MAX_LATITUDE,
+    MAX_LONGITUDE,
     CameraRecord,
     CameraType,
     DirectionType,
     ReaderStats,
     ReadResult,
+    SourceFormatError,
 )
 from ..rows import (
-    MAX_LATITUDE,
-    MAX_LONGITUDE,
     RowError,
     alert_distance,
     check_range,
+    convert_rows,
     map_camera_type,
     optional_integer,
     parse_coordinate,
     parse_integer,
+    radarless_flags,
+    read_lines,
+    traffic_heading,
 )
 
 
-class CityGuideFormatError(ValueError):
+class CityGuideFormatError(SourceFormatError):
     pass
 
 
 class CityGuideReader:
     HEADER = "2|Radars|1251"
-    TYPE_MAPPING = {
+    TYPE_MAPPING: ClassVar[Mapping[str, CameraType]] = {
         "18059": CameraType.STATIONARY_RADAR,
         "18925": CameraType.STATIONARY_RADAR,
-        "18950": CameraType.AVERAGE_SPEED,
+        "18950": CameraType.MOBILE_CAMERA,
         "18951": CameraType.STATIONARY_RADAR,
         "18952": CameraType.STRELKA,
-        "18958": CameraType.AVERAGE_SPEED,
+        "18958": CameraType.MOBILE_CAMERA,
     }
     # Source types of radarless complexes, marked with CameraFlags.RADARLESS.
     RADARLESS_TYPES = frozenset({"18952"})
 
     def read(self, source: BinaryIO) -> ReadResult:
-        try:
-            text = source.read().decode("cp1251")
-        except UnicodeDecodeError as error:
-            raise CityGuideFormatError("CityGuide input must use CP1251") from error
-        lines = text.splitlines()
-        if not lines:
-            raise CityGuideFormatError("empty CityGuide input")
+        lines = read_lines(source, "CityGuide", CityGuideFormatError)
         if lines[0] != self.HEADER:
             raise CityGuideFormatError(
                 f"invalid CityGuide header {lines[0]!r}, expected {self.HEADER!r}"
             )
-        records = []
         stats = ReaderStats()
-        for line_number, line in enumerate(lines[1:], start=2):
-            if not line.strip():
-                continue
-            stats.read += 1
-            try:
-                records.extend(self._records(line, line_number, stats))
-            except RowError as error:
-                stats.skip(line_number, str(error))
-        return ReadResult(tuple(records), stats)
+        records = convert_rows(
+            lines,
+            stats,
+            lambda line, line_number: self._records(line, line_number, stats),
+        )
+        return ReadResult(records, stats)
 
     def _records(
         self, line: str, line_number: int, stats: ReaderStats
@@ -82,11 +78,7 @@ class CityGuideReader:
         camera_type = map_camera_type(
             self.TYPE_MAPPING, source_type, "camera type", line_number, stats
         )
-        flags = (
-            CameraFlags.RADARLESS
-            if source_type in self.RADARLESS_TYPES
-            else CameraFlags(0)
-        )
+        flags = radarless_flags(source_type, self.RADARLESS_TYPES)
         return tuple(
             CameraRecord(
                 camera_type=camera_type,
@@ -125,9 +117,9 @@ class CityGuideReader:
         if not value:
             return None
         source_direction = parse_integer(value, f"tag {tag}")
-        check_range(source_direction, f"tag {tag}", 0, 359)
-        # CityGuide stores camera headings; Neoline stores traffic headings.
-        return (source_direction + 180) % 360
+        check_range(source_direction, f"tag {tag}", 0, MAX_DIRECTION)
+        # CityGuide stores camera headings.
+        return traffic_heading(source_direction)
 
     def _tag_distance(
         self, tags: dict[str, str], tag: str, line_number: int, stats: ReaderStats

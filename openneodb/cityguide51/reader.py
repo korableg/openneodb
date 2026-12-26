@@ -1,24 +1,28 @@
 import re
-from typing import BinaryIO
+from collections.abc import Mapping
+from typing import BinaryIO, ClassVar
 
-from ..db import (
-    CameraFlags,
+from ..model import (
+    MAX_LATITUDE,
+    MAX_LONGITUDE,
     CameraRecord,
     CameraType,
     DirectionType,
     ReaderStats,
     ReadResult,
+    SourceFormatError,
 )
 from ..rows import (
-    MAX_LATITUDE,
-    MAX_LONGITUDE,
     RowError,
+    convert_rows,
     map_camera_type,
     parse_coordinate,
+    radarless_flags,
+    read_lines,
 )
 
 
-class CityGuide51FormatError(ValueError):
+class CityGuide51FormatError(SourceFormatError):
     pass
 
 
@@ -27,52 +31,40 @@ class CityGuide51Reader:
 
     # "4. МЛЖ" has an object number; "ВБ 77-СТ" has none and carries a comment.
     NAME = re.compile(r"(?:\d+\.)?\s*(\S*)")
-    TYPE_MAPPING = {
+    TYPE_MAPPING: ClassVar[Mapping[str, CameraType]] = {
         "ММ": CameraType.STATIONARY_RADAR,  # маломощный радар
         "СТЦ": CameraType.STATIONARY_RADAR,
         "ПТК": CameraType.STATIONARY_RADAR,  # «Поток»
         "ДПСкам": CameraType.STATIONARY_RADAR,
-        "ТРНГ": CameraType.STATIONARY_RADAR,  # тренога
-        "МЗ": CameraType.STATIONARY_RADAR,  # мобильная засада
+        "ТРНГ": CameraType.MOBILE_CAMERA,  # тренога
+        "МЗ": CameraType.MOBILE_CAMERA,  # мобильная засада
         "МЛЖ": CameraType.DUMMY_CAMERA,
         "СТР": CameraType.STRELKA,
         "ВБ": CameraType.STRELKA_NO_RADAR,  # видеоблок
         "СВТФ": CameraType.STRELKA,  # контроль светофоров
         "ЖД": CameraType.STRELKA,
         "ДПС": CameraType.POLICE_POST,
-        "ДПСмоб": CameraType.POLICE_POST,
-        "СР.НАЧ": CameraType.AVERAGE_SPEED,
-        "СР.КОН": CameraType.AVERAGE_SPEED,
+        "ДПСмоб": CameraType.MOBILE_CAMERA,
+        "СР.НАЧ": CameraType.STATIONARY_RADAR,
+        "СР.КОН": CameraType.STATIONARY_RADAR,
     }
     # Kinds of radarless complexes, marked with CameraFlags.RADARLESS.
     RADARLESS_KINDS = frozenset({"СВТФ", "ЖД"})
 
     def read(self, source: BinaryIO) -> ReadResult:
-        try:
-            text = source.read().decode("cp1251")
-        except UnicodeDecodeError as error:
-            raise CityGuide51FormatError(
-                "CityGuide 5.1 input must use CP1251"
-            ) from error
-        lines = text.splitlines()
-        if not lines:
-            raise CityGuide51FormatError("empty CityGuide 5.1 input")
+        lines = read_lines(source, "CityGuide 5.1", CityGuide51FormatError)
         header = lines[0].split("|")
         if len(header) < 3 or header[0] != "1" or header[2] != "1251":
             raise CityGuide51FormatError(
                 f"invalid CityGuide 5.1 header {lines[0]!r}, expected '1|NAME|1251|...'"
             )
-        records = []
         stats = ReaderStats()
-        for line_number, line in enumerate(lines[1:], start=2):
-            if not line.strip():
-                continue
-            stats.read += 1
-            try:
-                records.append(self._record(line, line_number, stats))
-            except RowError as error:
-                stats.skip(line_number, str(error))
-        return ReadResult(tuple(records), stats)
+        records = convert_rows(
+            lines,
+            stats,
+            lambda line, line_number: (self._record(line, line_number, stats),),
+        )
+        return ReadResult(records, stats)
 
     def _record(self, line: str, line_number: int, stats: ReaderStats) -> CameraRecord:
         parts = line.split("|")
@@ -94,9 +86,5 @@ class CityGuide51Reader:
             direction=0,
             direction_type=DirectionType.ALL,
             speed=0,
-            flags=(
-                CameraFlags.RADARLESS
-                if kind in self.RADARLESS_KINDS
-                else CameraFlags(0)
-            ),
+            flags=radarless_flags(kind, self.RADARLESS_KINDS),
         )
