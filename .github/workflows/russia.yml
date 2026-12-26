@@ -141,14 +141,14 @@ jobs:
           if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" \
               > /dev/null 2> "$error_file"; then
             gh release upload "$RELEASE_TAG" "$ARCHIVE" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --latest \
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false \
               --title "Russia GPS database $RELEASE_DATE"
           elif [[ "$(cat "$error_file")" == *"(HTTP 404)"* ]]; then
             gh release create "$RELEASE_TAG" "$ARCHIVE" \
               --target "$TARGET_COMMIT" \
               --title "Russia GPS database $RELEASE_DATE" \
               --notes "Daily Russia camera database for Neoline X-COP 9000c. Source: OpenSpeedcam (https://openspeedcam.net)." \
-              --latest
+              --latest=false
           else
             cat "$error_file" >&2
             exit 1

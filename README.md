@@ -91,8 +91,6 @@ neodb neoline -i input.db -o X-COP_9000c_Baza_GPS.db
 
 ## Ежедневная база России
 
-[Скачать свежую базу](https://github.com/korableg/openneodb/releases/latest).
-
 База собирается командой `neodb strelka` из выгрузки камер России
 [OpenSpeedcam](https://openspeedcam.net) в формате «Стрелка» и публикуется
 ежедневно в релизах `russia-YYYY-MM-DD`; дата берётся по UTC. Релизы до
@@ -105,14 +103,16 @@ Git-тег `russia_latest` указывает на ту же ревизию, ч�
 Ручной запуск workflow с флажком `dry_run` собирает базу и выкладывает её
 артефактом запуска, не трогая релизы и теги.
 
-## Ежедневная база X-COP 9000c
+## Ежедневная база России и СНГ для X-COP 9000c
+
+[Скачать свежую базу России и СНГ](https://github.com/korableg/openneodb/releases/latest).
 
 Workflow `9000c GPS database` ежедневно в 03:30 UTC скачивает исходную базу,
-конвертирует её для X-COP 9000c и публикует ZIP
-с файлом `X-COP_9000c_Baza_GPS.db`. В заголовке релиза указывается дата базы
-в формате `YYYY-MM-DD`. Тег `neoline-YYYY-MM-DD` привязан к этой же дате, поэтому
-повторная сборка базы с той же датой обновляет архив. Исходный файл остаётся
-на runner.
+конвертирует её для X-COP 9000c и публикует ZIP с файлом
+`X-COP_9000c_Baza_GPS.db`. Релиз `Russia+CIS GPS database YYYY-MM-DD`
+получает отметку GitHub Latest. Дата базы используется в заголовке и теге
+`neoline-YYYY-MM-DD`. Повторная сборка базы с той же датой обновляет архив.
+Исходный файл остаётся на runner.
 
 Ручной запуск доступен в `Actions` → `9000c GPS database` → `Run workflow`.
 
