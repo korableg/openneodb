@@ -1,12 +1,11 @@
-name: Neoline database check
+name: 9000c database check
 
-# The vendor database belongs to Neoline and must not leave the runner:
-# no releases, artifacts or caches, and only its size and date in the log.
+# This check keeps both files on the runner.
 on:
   pull_request:
     paths:
       - .github/workflows/neoline-check.yml
-      - .github/scripts/fetch_neoline.py
+      - .github/scripts/fetch_database.py
       - openneodb/db/**
   workflow_dispatch:
 
@@ -39,15 +38,16 @@ jobs:
           python-version: "3.13"
       - name: Install converter
         run: python -m pip install .
-      - name: Download vendor database
+      - name: Download source database
         env:
-          NEOLINE_LOGIN: ${{ secrets.NEOLINE_LOGIN }}
-          NEOLINE_PASS: ${{ secrets.NEOLINE_PASS }}
-        run: python .github/scripts/fetch_neoline.py "$RUNNER_TEMP/X-COP_R750_Baza_GPS.db"
+          GPS_DATABASE_SOURCE: ${{ secrets.GPS_DATABASE_SOURCE }}
+          SOURCE_LOGIN: ${{ secrets.NEOLINE_LOGIN }}
+          SOURCE_PASS: ${{ secrets.NEOLINE_PASS }}
+        run: python .github/scripts/fetch_database.py "$RUNNER_TEMP/input.db"
       - name: Convert database
         run: |
           neodb neoline --min-records 80000 \
-            -i "$RUNNER_TEMP/X-COP_R750_Baza_GPS.db" \
+            -i "$RUNNER_TEMP/input.db" \
             -o "$RUNNER_TEMP/X-COP_9000c_Baza_GPS.db"
       - name: Check the result
         run: |

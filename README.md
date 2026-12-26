@@ -2,7 +2,7 @@
 
 Конвертер баз камер CityGuide, iGo, iGoExt, speedcamonline.ru и OpenSpeedcam
 (формат «Стрелка») в бинарную базу для видеорегистратора Neoline X-COP 9000c.
-Готовую базу Neoline другого регистратора тоже можно перенести на 9000c.
+Готовую базу совместимого формата тоже можно перенести на 9000c.
 
 ## Структура
 
@@ -52,7 +52,7 @@ neodb cityguide [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 neodb speedcamonline [-i INPUT] [-o OUTPUT] [--date DDMMYY]
 # генерация из выгрузки OpenSpeedcam в формате «Стрелка»
 neodb strelka [-i INPUT] [-o OUTPUT] [--date DDMMYY]
-# перенос готовой базы Neoline; дата остаётся исходной
+# перенос готовой базы с сохранением даты
 neodb neoline [-i INPUT] [-o OUTPUT] [--min-records N]
 # справка и версия
 neodb --help
@@ -82,13 +82,11 @@ cat speedcamonline.zip | neodb speedcamonline -o X-COP_9000c_Baza_GPS.db
 neodb strelka -i Strelka.txt -o X-COP_9000c_Baza_GPS.db
 ```
 
-Базу другого регистратора Neoline, например X-COP R750, скачивают
-самостоятельно из своего личного кабинета Neoline — openneodb её не
-распространяет. `neodb neoline` проверяет её и пересобирает, сохраняя записи и
-дату:
+Команда `neodb neoline` проверяет исходную базу и пересобирает её для X-COP 9000c,
+сохраняя записи и дату.
 
 ```bash
-neodb neoline -i X-COP_R750_Baza_GPS.db -o X-COP_9000c_Baza_GPS.db
+neodb neoline -i input.db -o X-COP_9000c_Baza_GPS.db
 ```
 
 ## Ежедневная база России
@@ -107,25 +105,35 @@ Git-тег `russia_latest` указывает на ту же ревизию, ч�
 Ручной запуск workflow с флажком `dry_run` собирает базу и выкладывает её
 артефактом запуска, не трогая релизы и теги.
 
-## Проверка базы Neoline
+## Ежедневная база X-COP 9000c
 
-Workflow [`Neoline database check`](.github/workflows/neoline-check.yml)
-проверяет цепочку скачивания и конвертации: входит в личный кабинет Neoline,
-скачивает базу X-COP R750, переносит её на 9000c командой `neodb neoline` и
-проверяет результат. В лог и сводку запуска попадают только число записей, дата
-и размер базы.
+Workflow `9000c GPS database` ежедневно в 03:30 UTC скачивает исходную базу,
+конвертирует её для X-COP 9000c и публикует ZIP
+с файлом `X-COP_9000c_Baza_GPS.db`. В заголовке релиза указывается дата базы
+в формате `YYYY-MM-DD`. Тег `neoline-YYYY-MM-DD` привязан к этой же дате, поэтому
+повторная сборка базы с той же датой обновляет архив. Исходный файл остаётся
+на runner.
 
-Workflow ничего не публикует: база принадлежит Neoline и не должна покидать
-runner, поэтому нет ни релизов, ни артефактов, ни кэша.
+Ручной запуск доступен в `Actions` → `9000c GPS database` → `Run workflow`.
 
-Нужны секреты репозитория `NEOLINE_LOGIN` и `NEOLINE_PASS`. Workflow
-запускается вручную (`Actions` → `Neoline database check` → `Run workflow`) и на
-pull request, который меняет сам workflow, `.github/scripts/fetch_neoline.py`
-или `openneodb/db/`; pull request из форков пропускаются.
+Адрес источника и имя файла задаются секретом GitHub Actions
+`GPS_DATABASE_SOURCE`, например `{"base_url":"https://example.com","filename":"database.db"}`.
+Логин и пароль задаются отдельными секретами.
 
-Проверка завершается ошибкой, если вход не удался, база старше 7 дней, не
-проходит проверки формата или в ней меньше 80 000 записей. Captcha скрипт не
-решает и вход не повторяет.
+## Проверка базы X-COP 9000c
+
+Workflow [`9000c database check`](.github/workflows/neoline-check.yml)
+скачивает исходную базу, конвертирует её для X-COP 9000c и проверяет результат.
+В сводке запуска указаны число записей, дата и размер базы.
+
+Обе базы остаются на runner во время проверки.
+
+Ручной запуск доступен в `Actions` → `9000c database check` → `Run workflow`.
+Проверка также запускается в pull request из веток репозитория при изменениях
+workflow, скрипта скачивания или `openneodb/db/`.
+
+Проверка завершается ошибкой, если скачивание не удалось, база старше 7 дней,
+не проходит проверку формата или содержит меньше 80 000 записей.
 
 ## Использование как библиотеки
 

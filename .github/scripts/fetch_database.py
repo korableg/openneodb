@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Download the R750 radar database from the owner's Neoline account.
+"""Download and validate the source database.
 
-Usage: NEOLINE_LOGIN=... NEOLINE_PASS=... python3 fetch_neoline.py OUTPUT
+Usage: python3 fetch_database.py OUTPUT
+
+Reads GPS_DATABASE_SOURCE, SOURCE_LOGIN and SOURCE_PASS from the environment.
 
 Requires openneodb to be installed; it validates the downloaded database.
 
@@ -24,18 +26,16 @@ from pathlib import Path
 
 from openneodb import NeolineDBError, NeolineDBReader
 
-BASE_URL = "https://neoline.ru"
 DEVICES_PATH = "/personal/devices/"
-FILE_NAME = "X-COP_R750_Baza_GPS.db"
 MAX_AGE_DAYS = 7
 CAPTCHA_MESSAGE = (
-    "Neoline demands a captcha; it is not solved automatically. "
-    "Log in with a browser and rerun later"
+    "The source requires a captcha. Log in with a browser and rerun later"
 )
 
 
 class Session:
-    def __init__(self) -> None:
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url
         cookies = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(cookies)
@@ -50,7 +50,7 @@ class Session:
             {"Bx-ajax": "true", "X-Requested-With": "XMLHttpRequest"} if ajax else {}
         )
         request = urllib.request.Request(
-            urllib.parse.urljoin(BASE_URL, path), body, headers
+            urllib.parse.urljoin(self.base_url, path), body, headers
         )
         with self.opener.open(request, timeout=60) as response:
             return response.geturl(), response.read()
@@ -123,19 +123,16 @@ def login(session: Session, user: str, password: str) -> None:
     print("login ok")
 
 
-def download_link(session: Session) -> str:
+def download_link(session: Session, filename: str) -> str:
     url, page = session.page(DEVICES_PATH)
     if DEVICES_PATH not in url:
-        sys.exit("devices page redirected elsewhere; is the login still valid?")
-    name = r">\s*" + re.escape(FILE_NAME) + r"\s*<"
+        sys.exit("download page redirected. Check that the login is still valid")
+    name = r">\s*" + re.escape(filename) + r"\s*<"
     rows = [
         row for row in re.split(r'<div class="row"', page) if re.search(name, row)
     ]
     if len(rows) != 1:
-        sys.exit(
-            f"{FILE_NAME}: expected 1 row, found {len(rows)}; "
-            "is the device registered?"
-        )
+        sys.exit(f"expected 1 database entry, found {len(rows)}")
     row = rows[0]
     # While a generated link is active the page shows it instead of the button.
     active = re.search(r'href="(/download/\?f=[0-9a-f]+)"', row)
@@ -178,24 +175,51 @@ def check_database(data: bytes, today: date) -> None:
         sys.exit(f"database is {age} days old")
 
 
-def fetch(user: str, password: str) -> bytes:
-    session = Session()
+def fetch(base_url: str, filename: str, user: str, password: str) -> bytes:
+    session = Session(base_url)
     login(session, user, password)
-    _, data = session.request(download_link(session))
+    _, data = session.request(download_link(session, filename))
     check_database(data, datetime.now(timezone.utc).date())
     return data
 
 
+def parse_source(settings: str) -> tuple[str, str]:
+    try:
+        source = json.loads(settings)
+    except ValueError:
+        sys.exit("GPS_DATABASE_SOURCE must be a JSON object")
+    if not isinstance(source, dict) or set(source) != {"base_url", "filename"}:
+        sys.exit("GPS_DATABASE_SOURCE must contain base_url and filename")
+
+    base_url, filename = source["base_url"], source["filename"]
+    if not isinstance(base_url, str) or not re.fullmatch(
+        r"https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?/?", base_url, re.IGNORECASE
+    ):
+        sys.exit("GPS_DATABASE_SOURCE base_url must be an HTTPS origin")
+    if (
+        not isinstance(filename, str)
+        or not re.fullmatch(r"[^/\\\x00-\x1f\x7f]+", filename)
+        or filename != filename.strip()
+        or filename in {".", ".."}
+    ):
+        sys.exit("GPS_DATABASE_SOURCE filename must be a file name")
+    return base_url, filename
+
+
 def main() -> None:
     if len(sys.argv) != 2:
-        sys.exit("usage: fetch_neoline.py OUTPUT")
-    user = os.environ.get("NEOLINE_LOGIN")
-    password = os.environ.get("NEOLINE_PASS")
+        sys.exit("usage: fetch_database.py OUTPUT")
+    settings = os.environ.get("GPS_DATABASE_SOURCE")
+    if not settings:
+        sys.exit("set GPS_DATABASE_SOURCE")
+    base_url, filename = parse_source(settings)
+    user = os.environ.get("SOURCE_LOGIN")
+    password = os.environ.get("SOURCE_PASS")
     if not user or not password:
-        sys.exit("set NEOLINE_LOGIN and NEOLINE_PASS")
+        sys.exit("set SOURCE_LOGIN and SOURCE_PASS")
     # Only the error type is reported: messages and tracebacks may carry URLs.
     try:
-        data = fetch(user, password)
+        data = fetch(base_url, filename, user, password)
     except urllib.error.HTTPError as error:
         sys.exit(f"request failed: HTTP {error.code}")
     except (OSError, http.client.HTTPException, ValueError) as error:
