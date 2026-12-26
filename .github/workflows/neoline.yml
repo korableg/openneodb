@@ -75,12 +75,12 @@ jobs:
           if gh release view "$RELEASE_TAG" --json tagName \
               > /dev/null 2> "$error_file"; then
             gh release upload "$RELEASE_TAG" "$ARCHIVE" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --latest=false \
-              --title "$RELEASE_DATE" --notes ""
+            gh release edit "$RELEASE_TAG" --draft=false --latest \
+              --title "Russia+CIS GPS database $RELEASE_DATE" --notes ""
           elif [[ "$(cat "$error_file")" == "release not found" ]]; then
             gh release create "$RELEASE_TAG" "$ARCHIVE" \
-              --target "$TARGET_COMMIT" --latest=false \
-              --title "$RELEASE_DATE" --notes ""
+              --target "$TARGET_COMMIT" --latest \
+              --title "Russia+CIS GPS database $RELEASE_DATE" --notes ""
           else
             cat "$error_file" >&2
             exit 1
