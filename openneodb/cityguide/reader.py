@@ -36,10 +36,10 @@ class CityGuideReader:
     TYPE_MAPPING: ClassVar[Mapping[str, CameraType]] = {
         "18059": CameraType.STATIONARY_RADAR,
         "18925": CameraType.STATIONARY_RADAR,
-        "18950": CameraType.AVERAGE_SPEED,
+        "18950": CameraType.MOBILE_CAMERA,
         "18951": CameraType.STATIONARY_RADAR,
         "18952": CameraType.STRELKA,
-        "18958": CameraType.AVERAGE_SPEED,
+        "18958": CameraType.MOBILE_CAMERA,
     }
     # Source types of radarless complexes, marked with CameraFlags.RADARLESS.
     RADARLESS_TYPES = frozenset({"18952"})

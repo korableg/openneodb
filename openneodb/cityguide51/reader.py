@@ -36,17 +36,17 @@ class CityGuide51Reader:
         "СТЦ": CameraType.STATIONARY_RADAR,
         "ПТК": CameraType.STATIONARY_RADAR,  # «Поток»
         "ДПСкам": CameraType.STATIONARY_RADAR,
-        "ТРНГ": CameraType.STATIONARY_RADAR,  # тренога
-        "МЗ": CameraType.STATIONARY_RADAR,  # мобильная засада
+        "ТРНГ": CameraType.MOBILE_CAMERA,  # тренога
+        "МЗ": CameraType.MOBILE_CAMERA,  # мобильная засада
         "МЛЖ": CameraType.DUMMY_CAMERA,
         "СТР": CameraType.STRELKA,
         "ВБ": CameraType.STRELKA_NO_RADAR,  # видеоблок
         "СВТФ": CameraType.STRELKA,  # контроль светофоров
         "ЖД": CameraType.STRELKA,
         "ДПС": CameraType.POLICE_POST,
-        "ДПСмоб": CameraType.POLICE_POST,
-        "СР.НАЧ": CameraType.AVERAGE_SPEED,
-        "СР.КОН": CameraType.AVERAGE_SPEED,
+        "ДПСмоб": CameraType.MOBILE_CAMERA,
+        "СР.НАЧ": CameraType.STATIONARY_RADAR,
+        "СР.КОН": CameraType.STATIONARY_RADAR,
     }
     # Kinds of radarless complexes, marked with CameraFlags.RADARLESS.
     RADARLESS_KINDS = frozenset({"СВТФ", "ЖД"})

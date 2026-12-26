@@ -6,6 +6,7 @@ from openneodb.cityguide import CityGuideFormatError, CityGuideReader
 from openneodb.cityguide51 import CityGuide51FormatError, CityGuide51Reader
 from openneodb.db import (
     CameraRecord,
+    CameraType,
     NeolineDBError,
     NeolineDBReader,
     NeolineDBWriter,
@@ -129,6 +130,44 @@ class IGoReaderTest(unittest.TestCase):
             IGoReader().read(io.BytesIO(source))
 
 
+class CrossFormatTypeTest(unittest.TestCase):
+    def test_mobile_and_average_speed_types_agree(self) -> None:
+        cases = (
+            (CameraType.MOBILE_CAMERA, (199, 193), ("18950", "18958"),
+             ("МЗ", "ТРНГ", "ДПСмоб")),
+            (CameraType.STATIONARY_RADAR, (227,), ("18059",),
+             ("СР.НАЧ", "СР.КОН")),
+        )
+        for expected, igoext_types, cityguide_types, kinds in cases:
+            igoext = IGOEXT_HEADER + "".join(
+                f"1,37.1,55.1,{source_type},60,1,90\r\n"
+                for source_type in igoext_types
+            )
+            cityguide = CITYGUIDE_HEADER + "".join(
+                f"{source_type}|RU-1|55.1|37.1|1709|60|1713|0|1705|270|1706|150|\r\n"
+                for source_type in cityguide_types
+            )
+            cityguide51 = CITYGUIDE51_HEADER + "".join(
+                f"1. {kind}|55.1|37.1\r\n" for kind in kinds
+            )
+            for reader, data in (
+                (IGoExtReader(), igoext.encode("utf-8-sig")),
+                (CityGuideReader(), cityguide.encode("cp1251")),
+                (CityGuide51Reader(), cityguide51.encode("cp1251")),
+            ):
+                with self.subTest(type=expected.name, reader=type(reader).__name__):
+                    result = reader.read(io.BytesIO(data))
+
+                    self.assertEqual(
+                        {record.camera_type for record in result.records},
+                        {expected},
+                    )
+                    self.assertEqual(result.stats.warnings, 0)
+
+    def test_average_speed_name_is_an_alias(self) -> None:
+        self.assertIs(CameraType.AVERAGE_SPEED, CameraType.MOBILE_CAMERA)
+
+
 class IGoExtReaderTest(unittest.TestCase):
     def test_reads_mappings_directions_and_fallbacks(self) -> None:
         source = (
@@ -152,8 +191,8 @@ class IGoExtReaderTest(unittest.TestCase):
         self.assertEqual(second.direction_type, 0)
         self.assertEqual(result.stats.read, 3)
         self.assertEqual(result.stats.skipped, 1)
-        self.assertEqual(result.stats.fallback, 1)
-        self.assertEqual(result.stats.warnings, 2)
+        self.assertEqual(result.stats.fallback, 0)
+        self.assertEqual(result.stats.warnings, 1)
 
     def test_maps_secondary_types(self) -> None:
         source = (
@@ -516,17 +555,17 @@ class CityGuide51ReaderTest(unittest.TestCase):
             "СТЦ": (0x06, 0),
             "ПТК": (0x06, 0),
             "ДПСкам": (0x06, 0),
-            "ТРНГ": (0x06, 0),
-            "МЗ": (0x06, 0),
+            "ТРНГ": (0x4A, 0),
+            "МЗ": (0x4A, 0),
             "МЛЖ": (0x0B, 0),
             "СТР": (0x01, 0),
             "ВБ": (0x0C, 0),
             "СВТФ": (0x01, 0x02),
             "ЖД": (0x01, 0x02),
             "ДПС": (0x07, 0),
-            "ДПСмоб": (0x07, 0),
-            "СР.НАЧ": (0x4A, 0),
-            "СР.КОН": (0x4A, 0),
+            "ДПСмоб": (0x4A, 0),
+            "СР.НАЧ": (0x06, 0),
+            "СР.КОН": (0x06, 0),
         }
         source = (
             CITYGUIDE51_HEADER
@@ -564,7 +603,7 @@ class CityGuide51ReaderTest(unittest.TestCase):
                 (record.camera_type, record.latitude, record.longitude)
                 for record in result.records
             ],
-            [(0x0B, 516482, 390990), (0x0C, 558143, 373903), (0x4A, 536359, 274665)],
+            [(0x0B, 516482, 390990), (0x0C, 558143, 373903), (0x06, 536359, 274665)],
         )
 
     def test_skips_blank_kind_and_falls_back_on_unknown_kind(self) -> None:
@@ -854,7 +893,7 @@ class StrelkaReaderTest(unittest.TestCase):
 
         self.assertEqual(
             [record.camera_type for record in result.records],
-            [0x06, 0x01, 0x0B, 0x06, 0x06, 0x07, 0x06],
+            [0x06, 0x01, 0x0B, 0x06, 0x06, 0x07, 0x4A],
         )
         self.assertEqual(
             [record.flags for record in result.records], [0, 0x02, 0, 0, 0, 0, 0]

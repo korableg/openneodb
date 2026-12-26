@@ -17,6 +17,9 @@ class CameraType(IntEnum):
     POLICE_POST = 0x07
     DUMMY_CAMERA = 0x0B
     STRELKA_NO_RADAR = 0x0C
+    MOBILE_CAMERA = 0x4A
+    # Alias kept for compatibility: the old name was wrong, 0x4A is not an
+    # average speed camera. See db/README.
     AVERAGE_SPEED = 0x4A
 
 

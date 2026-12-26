@@ -149,7 +149,7 @@ class IGoReader(_IGoCSVReader):
         1: CameraType.STATIONARY_RADAR,
         3: CameraType.STRELKA,
         4: CameraType.STATIONARY_RADAR,
-        5: CameraType.AVERAGE_SPEED,
+        5: CameraType.MOBILE_CAMERA,
     }
     RADARLESS_TYPES = frozenset({3})
 
@@ -162,8 +162,9 @@ class IGoExtReader(_IGoCSVReader):
         192: CameraType.STATIONARY_RADAR,
         68: CameraType.STRELKA,
         197: CameraType.STRELKA,
-        193: CameraType.AVERAGE_SPEED,
-        199: CameraType.AVERAGE_SPEED,
+        193: CameraType.MOBILE_CAMERA,
+        194: CameraType.STATIONARY_RADAR,  # police post camera
+        199: CameraType.MOBILE_CAMERA,
         206: CameraType.POLICE_POST,
         227: CameraType.STATIONARY_RADAR,
     }
